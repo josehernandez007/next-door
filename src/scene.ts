@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { AXIS_DIR } from "./game/collision";
 import type { DoorState } from "./game/player";
-import type { Door, Furniture, HouseConfig, Rect } from "./game/houses/types";
+import type { Door, Furniture, HouseConfig, Lamp, Rect, WallFrameConfig } from "./game/houses/types";
 
 export const WALL_HEIGHT = 2.8;
 
@@ -75,7 +75,6 @@ function keyProp(): THREE.Group {
   const tooth2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.03), brass);
   tooth2.position.set(0.06, -0.035, 0);
   g.add(ring, shaft, tooth1, tooth2);
-  g.add(new THREE.PointLight(0xffc84a, 1.2, 2.2, 2));
   return g;
 }
 
@@ -105,7 +104,6 @@ function eggProp(kind: string | undefined): THREE.Group {
     beak.position.set(0.2, 0.12, 0);
     g.add(body, head, beak);
   }
-  g.add(new THREE.PointLight(0xd8b0ff, 0.8, 1.8, 2));
   return g;
 }
 
@@ -215,20 +213,85 @@ function doorPivot(door: Door): THREE.Group {
   return pivot;
 }
 
+const frameTextureLoader = new THREE.TextureLoader();
+
+/**
+ * A 3D wooden picture frame: backing, 4 border bars, and the artwork plane
+ * set slightly in front of the backing so nothing z-fights. Built facing +z,
+ * then turned by `rotY` so the picture faces into the room.
+ */
+function wallFrame(f: WallFrameConfig): THREE.Group {
+  const g = new THREE.Group();
+  const border = 0.07;
+  const depth = 0.05;
+  const outerW = f.width + border * 2;
+  const outerH = f.height + border * 2;
+  const wood = new THREE.MeshStandardMaterial({ color: f.frameColor ?? 0x5a3418, roughness: 0.55 });
+
+  // Backing: starts a few mm off the wall.
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(outerW, outerH, 0.02), wood);
+  backing.position.z = 0.004 + 0.01;
+  g.add(backing);
+
+  // Four border bars, standing proud of the backing.
+  const barZ = 0.004 + depth / 2;
+  for (const sy of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(outerW, border, depth), wood);
+    bar.position.set(0, sy * (f.height / 2 + border / 2), barZ);
+    g.add(bar);
+  }
+  for (const sx of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(border, f.height, depth), wood);
+    bar.position.set(sx * (f.width / 2 + border / 2), 0, barZ);
+    g.add(bar);
+  }
+
+  // Artwork, just in front of the backing (backing front face is at z = 0.024).
+  const texture = frameTextureLoader.load(f.imageUrl);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const art = new THREE.Mesh(
+    new THREE.PlaneGeometry(f.width, f.height),
+    // Unlit so the cartoon portrait stays bright and readable in the dim evening light.
+    new THREE.MeshBasicMaterial({ map: texture }),
+  );
+  art.position.z = 0.03;
+  g.add(art);
+
+
+  g.position.set(f.x, f.y, f.z);
+  g.rotation.y = f.rotY;
+  g.name = "wall-frame:" + f.id;
+  return g;
+}
+
 export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1d36);
-  scene.fog = new THREE.Fog(0x1f2138, 22, 60);
+  scene.fog = house.lots ? new THREE.Fog(0x1f2138, 40, 150) : new THREE.Fog(0x1f2138, 22, 60);
 
   // Evening light: cool sky, dim ambient, plus warm lamps inside.
   scene.add(new THREE.HemisphereLight(0x6f7fb8, 0x2a241c, 0.75));
   const moon = new THREE.DirectionalLight(0x9fb0e6, 0.55);
   moon.position.set(-12, 18, 20);
   scene.add(moon);
+  // Neighborhood: only one real PointLight per house (the brightest lamp) to stay
+  // within iPhone WebGL light limits; every other lamp is an emissive shade.
+  const litLamps = new Set<Lamp>();
+  if (house.lots) {
+    for (const lot of house.lots) {
+      const inside = house.lamps.filter((l) => l.x >= lot.lot.minX && l.x <= lot.lot.maxX && l.z <= lot.lot.maxZ);
+      const best = inside.sort((a, b) => b.intensity - a.intensity)[0];
+      if (best) litLamps.add(best);
+    }
+  } else {
+    for (const l of house.lamps) litLamps.add(l);
+  }
   for (const l of house.lamps) {
-    const p = new THREE.PointLight(l.color, l.intensity, l.distance, 1.6);
-    p.position.set(l.x, l.y, l.z);
-    scene.add(p);
+    if (litLamps.has(l)) {
+      const p = new THREE.PointLight(l.color, l.intensity, house.lots ? Math.max(l.distance, 14) : l.distance, 1.6);
+      p.position.set(l.x, l.y, l.z);
+      scene.add(p);
+    }
     // Lamp shade
     scene.add(box(0.35, 0.18, 0.35, 0xffe2b0, l.x, l.y + 0.15, l.z, { emissive: 0xffc070 }));
   }
@@ -253,18 +316,28 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     scene.add(floor);
   }
   // Walkway from the gate to the porch
-  const indoors = house.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
-  const hx0 = Math.min(...indoors.map((r) => r.minX));
-  const hx1 = Math.max(...indoors.map((r) => r.maxX));
-  const hz0 = Math.min(...indoors.map((r) => r.minZ));
-  const hz1 = Math.max(...indoors.map((r) => r.maxZ));
-  const porch = house.rooms.find((r) => r.floor === "porch");
-  const frontDoor = house.doors.find((d) => d.id === "front");
-  const pathX = frontDoor ? frontDoor.hinge.x + frontDoor.width / 2 : house.spawn.x;
-  const porchFront = porch ? porch.maxZ : hz1;
-  scene.add(box(1.6, 0.03, Math.max(1, house.bounds.maxZ - porchFront - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + house.bounds.maxZ) / 2));
-  // Porch steps
-  scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront + 0.2));
+  // Each house (lot) gets its own walkway, steps, and roof.
+  const groups: { rooms: typeof house.rooms; doors: Door[]; frontZ: number; houseId: string }[] = house.lots
+    ? house.lots.map((lot) => ({
+        rooms: house.rooms.filter((r) => {
+          const cx = (r.minX + r.maxX) / 2;
+          return cx >= lot.lot.minX && cx <= lot.lot.maxX;
+        }),
+        doors: house.doors.filter((d) => d.hinge.x >= lot.lot.minX - 1 && d.hinge.x <= lot.lot.maxX + 1),
+        frontZ: lot.lot.maxZ,
+        houseId: lot.houseId,
+      }))
+    : [{ rooms: house.rooms, doors: house.doors, frontZ: house.bounds.maxZ, houseId: house.id }];
+  for (const g of groups) {
+    const porch = g.rooms.find((r) => r.floor === "porch");
+    const frontDoor = g.doors.find((d) => d.id === "front" || d.id.endsWith(":front"));
+    const pathX = frontDoor ? frontDoor.hinge.x + frontDoor.width / 2 : 0;
+    const porchFront = porch ? porch.maxZ : g.frontZ;
+    const endZ = house.street ? house.street.sidewalkEndZ : g.frontZ;
+    scene.add(box(1.6, 0.03, Math.max(1, endZ - porchFront - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + endZ) / 2));
+    // Porch steps
+    scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront + 0.2));
+  }
 
   // Walls and fences
   for (const w of house.walls) {
@@ -296,6 +369,8 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
         const t = i / n;
         scene.add(box(0.07, 0.9, 0.07, color, alongX ? w.minX + t * len : cx, 0.5, alongX ? cz : w.minZ + t * len));
       }
+    } else if (w.id.startsWith("boundary-")) {
+      // Invisible neighborhood edge: collision only.
     } else {
       scene.add(rectBox(w, WALL_HEIGHT, 0, w.color ?? 0xcdbfa6));
       // Baseboard
@@ -316,42 +391,51 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     );
   }
 
-  // Roof sized to this house's footprint
-  const rw = hx1 - hx0 + 0.8;
-  const rd = hz1 - hz0 + 0.8;
-  const rcx = (hx0 + hx1) / 2;
-  const rcz = (hz0 + hz1) / 2;
-  scene.add(box(rw, 0.3, rd, 0x3a2d2a, rcx, WALL_HEIGHT + 0.15, rcz));
-  const roofMat = new THREE.MeshStandardMaterial({ color: house.id === "house3" ? 0x2a2430 : 0x3b2c2a, roughness: 0.9 });
-  const halfD = rd / 2;
-  const rise = Math.min(2.4, halfD * 0.34);
-  const slope = Math.atan2(rise, halfD);
-  const slabLen = Math.hypot(halfD, rise) + 0.2;
-  for (const side of [-1, 1]) {
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, slabLen), roofMat);
-    slab.rotation.x = side * slope;
-    slab.position.set(rcx, WALL_HEIGHT + 0.3 + rise / 2, rcz + side * (halfD / 2));
-    scene.add(slab);
-  }
-  const gableShape = new THREE.Shape();
-  gableShape.moveTo(-halfD + 0.2, 0);
-  gableShape.lineTo(halfD - 0.2, 0);
-  gableShape.lineTo(0, rise - 0.05);
-  gableShape.closePath();
-  const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.2, bevelEnabled: false });
-  for (const x of [hx0 - 0.2, hx1]) {
-    const g = new THREE.Mesh(gableGeo, new THREE.MeshStandardMaterial({ color: 0xbdae96, roughness: 0.9 }));
-    g.rotation.y = Math.PI / 2;
-    g.position.set(x + 0.2, WALL_HEIGHT + 0.3, rcz);
-    scene.add(g);
-  }
-  scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, rcx + rw * 0.28, WALL_HEIGHT + rise * 0.6 + 0.6, rcz - rd * 0.22));
-  // Porch roof and posts
-  if (porch) {
-    const pw = porch.maxX - porch.minX + 0.4;
-    const pcx = (porch.minX + porch.maxX) / 2;
-    scene.add(box(pw, 0.18, porch.maxZ - porch.minZ + 0.3, 0x3a2d2a, pcx, 2.6, (porch.minZ + porch.maxZ) / 2));
-    for (const x of [porch.minX + 0.1, porch.maxX - 0.1]) scene.add(box(0.16, 2.55, 0.16, 0xe8e0d0, x, 1.3, porch.maxZ - 0.1));
+  // Roof sized to each house's footprint
+  for (const g of groups) {
+  const indoors = g.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
+  const hx0 = Math.min(...indoors.map((r) => r.minX));
+  const hx1 = Math.max(...indoors.map((r) => r.maxX));
+  const hz0 = Math.min(...indoors.map((r) => r.minZ));
+  const hz1 = Math.max(...indoors.map((r) => r.maxZ));
+  const porch = g.rooms.find((r) => r.floor === "porch");
+    const rw = hx1 - hx0 + 0.8;
+    const rd = hz1 - hz0 + 0.8;
+    const rcx = (hx0 + hx1) / 2;
+    const rcz = (hz0 + hz1) / 2;
+    scene.add(box(rw, 0.3, rd, 0x3a2d2a, rcx, WALL_HEIGHT + 0.15, rcz));
+    const roofMat = new THREE.MeshStandardMaterial({ color: g.houseId === "house3" ? 0x2a2430 : 0x3b2c2a, roughness: 0.9 });
+    const halfD = rd / 2;
+    const rise = Math.min(2.4, halfD * 0.34);
+    const slope = Math.atan2(rise, halfD);
+    const slabLen = Math.hypot(halfD, rise) + 0.2;
+    for (const side of [-1, 1]) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, slabLen), roofMat);
+      slab.rotation.x = side * slope;
+      slab.position.set(rcx, WALL_HEIGHT + 0.3 + rise / 2, rcz + side * (halfD / 2));
+      scene.add(slab);
+    }
+    const gableShape = new THREE.Shape();
+    gableShape.moveTo(-halfD + 0.2, 0);
+    gableShape.lineTo(halfD - 0.2, 0);
+    gableShape.lineTo(0, rise - 0.05);
+    gableShape.closePath();
+    const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.2, bevelEnabled: false });
+    for (const x of [hx0 - 0.2, hx1]) {
+      const g = new THREE.Mesh(gableGeo, new THREE.MeshStandardMaterial({ color: 0xbdae96, roughness: 0.9 }));
+      g.rotation.y = Math.PI / 2;
+      g.position.set(x + 0.2, WALL_HEIGHT + 0.3, rcz);
+      scene.add(g);
+    }
+    scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, rcx + rw * 0.28, WALL_HEIGHT + rise * 0.6 + 0.6, rcz - rd * 0.22));
+    // Porch roof and posts
+    if (porch) {
+      const pw = porch.maxX - porch.minX + 0.4;
+      const pcx = (porch.minX + porch.maxX) / 2;
+      scene.add(box(pw, 0.18, porch.maxZ - porch.minZ + 0.3, 0x3a2d2a, pcx, 2.6, (porch.minZ + porch.maxZ) / 2));
+      for (const x of [porch.minX + 0.1, porch.maxX - 0.1]) scene.add(box(0.16, 2.55, 0.16, 0xe8e0d0, x, 1.3, porch.maxZ - 0.1));
+    }
+
   }
 
   // Windows: warm glow on the outside faces of the exterior walls
@@ -359,12 +443,15 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     scene.add(box(alongX ? w + 0.16 : 0.08, h + 0.16, alongX ? 0.08 : w + 0.16, 0xe8e0d0, x, y, z));
     scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0xffc878, x, y, z, { emissive: 0xffa94d }));
   };
+  const indoors = house.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
+  const rcx = 0;
+  const rcz = 0;
   const doorGaps = house.doors.map((d) => {
     const dir = AXIS_DIR[d.axis];
     return { x: d.hinge.x + (dir.x * d.width) / 2, z: d.hinge.z + (dir.z * d.width) / 2 };
   });
   for (const w of house.walls) {
-    if (w.kind !== "wall" || !w.id.startsWith("ext-")) continue;
+    if (w.kind !== "wall" || !/(^|:)ext-/.test(w.id)) continue;
     const alongX = w.maxX - w.minX > w.maxZ - w.minZ;
     const len = alongX ? w.maxX - w.minX : w.maxZ - w.minZ;
     if (len < 3) continue;
@@ -375,8 +462,12 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
       const z = alongX ? (w.minZ + w.maxZ) / 2 : w.minZ + t * len;
       if (doorGaps.some((g) => Math.hypot(g.x - x, g.z - z) < 1.8)) continue;
       // Push slightly outward from the house center.
-      const ox = alongX ? 0 : x < rcx ? -0.02 : 0.02;
-      const oz = alongX ? (z < rcz ? -0.02 : 0.02) : 0;
+      const lot = house.lots?.find((l) => x >= l.lot.minX - 1 && x <= l.lot.maxX + 1);
+      const ccx = lot ? (lot.lot.minX + lot.lot.maxX) / 2 : rcx;
+      const lotRooms = lot ? house.rooms.filter((r) => (r.minX + r.maxX) / 2 >= lot.lot.minX && (r.minX + r.maxX) / 2 <= lot.lot.maxX && r.floor !== "grass" && r.floor !== "porch") : indoors;
+      const ccz = lotRooms.length ? (Math.min(...lotRooms.map((r) => r.minZ)) + Math.max(...lotRooms.map((r) => r.maxZ))) / 2 : rcz;
+      const ox = alongX ? 0 : x < ccx ? -0.02 : 0.02;
+      const oz = alongX ? (z < ccz ? -0.02 : 0.02) : 0;
       win(x + ox, 1.6, z + oz, 1.5, 1.15, alongX);
     }
   }
@@ -407,8 +498,10 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     return { state, pivot };
   });
 
+  if (house.street) addStreet(scene, house);
+
   // Neighboring houses in the distance (future houses will go here)
-  for (const [x, z] of [[-22, 4], [22, 2], [-20, 24], [20, 26]] as const) {
+  for (const [x, z] of house.lots ? [] : [[-22, 4], [22, 2], [-20, 24], [20, 26]] as const) {
     scene.add(box(9, 5, 8, 0x23263a, x, 2.5, z));
     const r = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 9.4, 3), new THREE.MeshStandardMaterial({ color: 0x1a1a26, flatShading: true }));
     r.rotation.z = Math.PI / 2;
@@ -418,6 +511,9 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     scene.add(r);
     scene.add(box(1.2, 1.0, 0.1, 0xffc878, x + 1.5, 2.2, z + (z > 17 ? -4.05 : 4.05), { emissive: 0xcc7a2a }));
   }
+
+  // Framed pictures on the walls
+  for (const f of house.wallFrames ?? []) scene.add(wallFrame(f));
 
   // Keys and Easter eggs: small glowing props that bob gently.
   const props: Prop[] = [];
@@ -451,4 +547,82 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
       }
     },
   };
+}
+
+/** Sidewalks, curbs, asphalt road with dashed center line, streetlamps, and yard signs. */
+function addStreet(scene: THREE.Scene, house: HouseConfig): void {
+  const st = house.street!;
+  const w = st.maxX - st.minX;
+  const cx = (st.minX + st.maxX) / 2;
+  const plane = (z0: number, z1: number, color: number, y: number, x0 = st.minX, x1 = st.maxX) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, z1 - z0), new THREE.MeshStandardMaterial({ color, roughness: 0.95 }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
+    scene.add(m);
+  };
+  // Grass strips between lots and behind the far sidewalk
+  plane(st.frontZ, st.sidewalkEndZ, 0x9a978e, 0.02); // near sidewalk
+  plane(st.roadEndZ + 0.25, st.farSidewalkEndZ, 0x9a978e, 0.02); // far sidewalk
+  scene.add(box(w, 0.14, 0.25, 0xb5b1a6, cx, 0.07, st.sidewalkEndZ + 0.125)); // near curb
+  scene.add(box(w, 0.14, 0.25, 0xb5b1a6, cx, 0.07, st.roadEndZ + 0.125)); // far curb
+  plane(st.roadStartZ, st.roadEndZ, 0x2b2c31, 0.005);
+  const mid = (st.roadStartZ + st.roadEndZ) / 2;
+  for (let x = st.minX + 2; x < st.maxX - 2; x += 6) scene.add(box(3, 0.02, 0.18, 0xd8c36a, x + 1.5, 0.012, mid));
+  plane(st.farSidewalkEndZ, st.farSidewalkEndZ + 3.2, 0x24361f, 0.0);
+
+  // Streetlamps: emissive globes, plus just two real lights for the whole street.
+  const lampZ = st.sidewalkEndZ - 0.35;
+  const xs: number[] = [];
+  for (let x = st.minX + 5; x < st.maxX - 3; x += 16) xs.push(x);
+  const lit = new Set([xs[Math.floor(xs.length / 3)], xs[Math.floor((2 * xs.length) / 3)]]);
+  for (const x of xs) {
+    scene.add(box(0.16, 4.2, 0.16, 0x1d1f24, x, 2.1, lampZ));
+    scene.add(box(0.7, 0.1, 0.1, 0x1d1f24, x + 0.3, 4.15, lampZ));
+    const globe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.26, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0xfff1c8, emissive: 0xffc878, emissiveIntensity: 1.6 }),
+    );
+    globe.position.set(x + 0.6, 4.0, lampZ);
+    scene.add(globe);
+    if (lit.has(x)) {
+      const p = new THREE.PointLight(0xffc888, 30, 22, 1.6);
+      p.position.set(x + 0.6, 3.9, lampZ);
+      scene.add(p);
+    }
+  }
+
+  // Yard signposts with the address, beside each front walkway.
+  for (const lot of house.lots ?? []) {
+    const fd = house.doors.find((d) => d.id === lot.houseId + ":front");
+    const px = fd ? fd.hinge.x + fd.width / 2 : lot.frontDoor.x;
+    const sx = px + 4.2;
+    const sz = lot.lot.maxZ - 0.6;
+    scene.add(box(0.1, 1.5, 0.1, 0x4a3424, sx, 0.75, sz));
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#f1e6cc";
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.strokeStyle = "#5a3418";
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, 250, 58);
+    ctx.fillStyle = "#2a1c10";
+    ctx.font = "bold 28px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(lot.address, 128, 34);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.4, 0.06), [
+      new THREE.MeshStandardMaterial({ color: 0x5a3418 }),
+      new THREE.MeshStandardMaterial({ color: 0x5a3418 }),
+      new THREE.MeshStandardMaterial({ color: 0x5a3418 }),
+      new THREE.MeshStandardMaterial({ color: 0x5a3418 }),
+      new THREE.MeshBasicMaterial({ map: tex }),
+      new THREE.MeshBasicMaterial({ map: tex }),
+    ]);
+    sign.position.set(sx, 1.35, sz);
+    scene.add(sign);
+  }
 }

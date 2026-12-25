@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import "./styles.css";
 import { buildWorld } from "./scene";
-import { HOUSES, getHouse } from "./game/houses";
+import { HOUSES } from "./game/houses";
+import { STREET_NAME, buildNeighborhood, zoneAt } from "./game/houses/neighborhood";
 import { validateHouse } from "./game/houses/validate";
 import { Game } from "./game/player";
 import { NeighborAI } from "./game/neighbors/neighborAi";
@@ -52,10 +53,15 @@ function saveProgress() {
 }
 const progress = loadProgress();
 
-const house = getHouse(params.get("house") ?? progress.lastHouse);
+// One walkable street with every house on it.
+const neighborhood = buildNeighborhood(HOUSES);
+const house = neighborhood.world;
+const lots = neighborhood.lots;
 const problems = validateHouse(house);
 if (problems.length) console.warn("House data problems:", problems);
 const game = new Game(house);
+game.restoreCleared(progress.escaped);
+for (const e of house.easterEggs ?? []) if (eggSaved(e.id)) game.eggsFound.add(e.id);
 const world = buildWorld(house, game.doors);
 // Every neighbor in the house updates, animates, and chases on its own.
 const neighbors = (house.neighbors ?? []).map((config) => {
@@ -71,31 +77,20 @@ let bobAmount = 0;
 let playing = false;
 const keys = new Set<string>();
 
-function esc(s: string): string {
-  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+function legacyEggId(id: string): string {
+  return id.includes(":") ? id.split(":")[1] : id;
 }
-
-function pickerHtml(): string {
-  const eggsTotal = HOUSES.reduce((n, h) => n + (h.easterEggs?.length ?? 0), 0);
-  const eggsFound = HOUSES.reduce((n, h) => n + (h.easterEggs ?? []).filter((e) => progress.eggs.includes(e.id)).length, 0);
-  const cards = HOUSES.map((h) => {
-    const count = h.neighbors?.length ?? 0;
-    const escaped = progress.escaped.includes(h.id);
-    const egg = (h.easterEggs ?? []).some((e) => progress.eggs.includes(e.id));
-    return (
-      '<button type="button" class="house-card' + (h.id === house.id ? " selected" : "") + '" data-house="' + h.id + '">' +
-      '<span class="hc-top"><span class="hc-name">' + esc(h.name) + '</span><span class="badge ' + h.difficulty.toLowerCase() + '">' + h.difficulty + "</span></span>" +
-      '<span class="hc-addr">' + esc(h.address) + "</span>" +
-      '<span class="hc-bottom"><span>👤 ' + count + (count === 1 ? " Neighbor" : " Neighbors") + "</span>" +
-      '<span class="hc-marks">' + (escaped ? '<span class="escaped" title="Escaped">✓ Escaped</span>' : "") +
-      '<span class="egg' + (egg ? " found" : "") + '" title="Easter egg">🥚</span></span></span>' +
-      "</button>"
-    );
-  }).join("");
-  return (
-    '<div class="picker-head"><span>Choose a house</span><span class="egg-total">Easter Eggs: ' + eggsFound + "/" + eggsTotal + "</span></div>" +
-    '<div id="house-picker">' + cards + "</div>"
-  );
+function eggSaved(id: string): boolean {
+  return progress.eggs.includes(id) || progress.eggs.includes(legacyEggId(id));
+}
+function eggsFoundCount(): number {
+  return (house.easterEggs ?? []).filter((e) => eggSaved(e.id) || game.eggsFound.has(e.id)).length;
+}
+function clearedCount(): number {
+  return lots.filter((l) => progress.escaped.includes(l.houseId) || game.cleared.has(l.houseId)).length;
+}
+function progressLine(): string {
+  return "Houses Cleared: " + clearedCount() + "/" + lots.length + " · Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
 }
 
 // ---------- HUD ----------
@@ -104,18 +99,18 @@ hud.innerHTML =
   '<div id="prompt" hidden></div>' +
   '<div id="hidden-badge" hidden>HIDDEN</div>' +
   '<div id="status-pill" class="safe">SAFE</div>' +
+  '<div id="progress-badge">Cleared 0/3 · 🥚 0/3</div>' +
   '<div id="key-badge" hidden>🔑 Key</div>' +
   '<div id="toast" hidden></div>' +
   '<div id="vignette"></div>' +
   '<div id="caught" hidden><div class="card"><h1>CAUGHT!</h1><p class="sub">The Neighbor got you.</p>' +
-  '<button id="try-again" type="button">Try Again</button>' +
-  '<button class="choose-house secondary" type="button">Choose House</button></div></div>' +
-  '<div id="won" hidden><div class="card"><h1>YOU MADE IT!</h1><p class="sub" id="won-house"></p>' +
+  '<button id="try-again" type="button">Try Again</button></div></div>' +
+  '<div id="won" hidden><div class="card"><h1>NEIGHBORHOOD CLEARED!</h1><p class="sub" id="won-house"></p>' +
   '<p id="won-time"></p><p id="won-egg"></p>' +
   '<button id="play-again" type="button">Play Again</button>' +
-  '<button class="choose-house secondary" type="button">Choose House</button></div></div>' +
+  '<button id="keep-exploring" class="secondary" type="button">Keep Exploring</button></div></div>' +
   '<div id="slats" hidden></div>' +
-  '<div id="title-tag">' + esc(house.address) + "</div>" +
+  '<div id="title-tag">' + STREET_NAME + "</div>" +
   '<div id="stick" hidden><div id="knob"></div></div>' +
   '<div id="touch-buttons" hidden>' +
   '<button id="btn-crouch" type="button">Crouch</button>' +
@@ -124,7 +119,8 @@ hud.innerHTML =
   '<div id="overlay"><div class="card wide">' +
   "<h1>NEXT DOOR</h1>" +
   '<p class="sub" id="overlay-sub"></p>' +
-  pickerHtml() +
+  '<p id="overlay-progress"></p>' +
+  '<p>Walk the street, sneak into each house, find its key, and unlock its basement.</p>' +
   '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to interact · <b>Esc</b> to pause</p>' +
   '<p id="hint-touch">Left thumb to walk · drag on the right side to look · <b>Crouch</b> and <b>Interact</b> buttons</p>' +
   '<button id="start" type="button">' + (isTouch ? "Tap to start" : "Click to start") + "</button>" +
@@ -145,6 +141,9 @@ const vignette = document.getElementById("vignette")!;
 const caughtEl = document.getElementById("caught")!;
 const wonEl = document.getElementById("won")!;
 const keyBadge = document.getElementById("key-badge")!;
+const progressBadge = document.getElementById("progress-badge")!;
+const titleTag = document.getElementById("title-tag")!;
+const overlayProgress = document.getElementById("overlay-progress")!;
 const toastEl = document.getElementById("toast")!;
 const tryAgainBtn = document.getElementById("try-again") as HTMLButtonElement;
 const playAgainBtn = document.getElementById("play-again") as HTMLButtonElement;
@@ -153,41 +152,11 @@ let wonShown = false;
 let toastTimer = 0;
 let choosingHouse = false;
 
-function refreshPicker() {
-  const old = overlay.querySelector(".picker-head")!;
-  const oldCards = document.getElementById("house-picker")!;
-  const tmp = document.createElement("div");
-  tmp.innerHTML = pickerHtml();
-  old.replaceWith(tmp.querySelector(".picker-head")!);
-  oldCards.replaceWith(tmp.querySelector("#house-picker")!);
-}
-
 function setOverlayMode(paused: boolean) {
-  overlaySub.textContent = paused
-    ? "Paused · " + house.name + ", " + house.address
-    : "Find the Basement Key and escape without getting caught";
-  startBtn.textContent = paused ? "Resume" : isTouch ? "Tap to start" : "Click to start";
+  overlaySub.textContent = paused ? "Paused · " + STREET_NAME : STREET_NAME;
+  overlayProgress.textContent = progressLine();
+  startBtn.textContent = paused ? "Resume" : isTouch ? "Tap to start" : "Click to explore";
 }
-
-function goToHouse(id: string, autostart: boolean) {
-  progress.lastHouse = id;
-  saveProgress();
-  const url = new URL(location.href);
-  url.searchParams.set("house", id);
-  if (autostart) url.searchParams.set("shot", "1");
-  else url.searchParams.delete("shot");
-  url.searchParams.delete("px");
-  url.searchParams.delete("pz");
-  url.searchParams.delete("yaw");
-  location.href = url.toString();
-}
-
-overlay.addEventListener("click", (e) => {
-  const card = (e.target as HTMLElement).closest<HTMLElement>(".house-card");
-  if (!card) return;
-  const id = card.dataset.house!;
-  if (id !== house.id) goToHouse(id, false);
-});
 
 function resetRun() {
   game.reset();
@@ -214,20 +183,6 @@ function onTap(btn: HTMLElement, fn: () => void) {
 onTap(tryAgainBtn, tryAgain);
 onTap(playAgainBtn, tryAgain);
 
-function chooseHouse() {
-  resetRun();
-  choosingHouse = true;
-  playing = false;
-  keys.clear();
-  refreshPicker();
-  setOverlayMode(false);
-  overlay.hidden = false;
-  stick.hidden = true;
-  touchButtons.hidden = true;
-  if (document.pointerLockElement) document.exitPointerLock?.();
-}
-for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>(".choose-house"))) onTap(b, chooseHouse);
-
 const interactBtn = document.getElementById("btn-interact") as HTMLButtonElement;
 hud.classList.toggle("touch", isTouch);
 
@@ -236,7 +191,6 @@ function pause() {
   playing = false;
   keys.clear();
   choosingHouse = false;
-  refreshPicker();
   setOverlayMode(true);
   overlay.hidden = false;
   stick.hidden = true;
@@ -396,20 +350,21 @@ function formatTime(sec: number): string {
 function showWin() {
   wonShown = true;
   playing = false;
-  if (!progress.escaped.includes(house.id)) progress.escaped.push(house.id);
-  saveProgress();
-  document.getElementById("won-house")!.textContent = house.name + " · " + house.address;
+  document.getElementById("won-house")!.textContent = "Every basement on " + STREET_NAME + " is unlocked";
   document.getElementById("won-time")!.textContent = "Time: " + formatTime(game.elapsed);
-  const egg = house.easterEggs?.[0];
-  const found = !!egg && (game.eggsFound.has(egg.id) || progress.eggs.includes(egg.id));
-  document.getElementById("won-egg")!.textContent = egg
-    ? found
-      ? "🥚 Easter egg found: " + egg.name
-      : "🥚 Easter egg: not found yet"
-    : "";
+  document.getElementById("won-egg")!.textContent = "🥚 Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
   wonEl.hidden = false;
   releasePointer();
 }
+
+function keepExploring() {
+  if (!wonShown) return;
+  wonShown = false;
+  wonEl.hidden = true;
+  game.won = false;
+  start();
+}
+onTap(document.getElementById("keep-exploring") as HTMLButtonElement, keepExploring);
 
 // ---------- Loop ----------
 let last = performance.now();
@@ -453,10 +408,18 @@ function frame(now: number) {
   bobAmount += ((walking ? 1 : 0) - bobAmount) * Math.min(1, dt * 8);
   if (walking) bobPhase += dt * (game.crouching ? 6 : 9);
 
+  if (game.lastCleared) {
+    const hid = game.lastCleared;
+    game.lastCleared = null;
+    if (!progress.escaped.includes(hid)) progress.escaped.push(hid);
+    saveProgress();
+    const lot = lots.find((l) => l.houseId === hid);
+    if (!game.won) showToast((lot?.address ?? "House") + " Cleared! (" + clearedCount() + "/" + lots.length + ")");
+  }
   if (game.lastEggFound) {
     const egg = game.lastEggFound;
     game.lastEggFound = null;
-    if (!progress.eggs.includes(egg.id)) progress.eggs.push(egg.id);
+    if (!eggSaved(egg.id)) progress.eggs.push(egg.id);
     saveProgress();
     showToast("Easter Egg Found: " + egg.name + "!");
   }
@@ -496,7 +459,14 @@ function frame(now: number) {
   slats.hidden = !hidden;
   crouchBtn.classList.toggle("on", game.crouching);
   crouchBtn.textContent = game.crouching ? "Stand" : "Crouch";
-  keyBadge.hidden = !game.hasKey;
+  const carried = (house.items ?? []).filter((i) => i.kind === "key" && game.inventory.has(i.id));
+  keyBadge.hidden = carried.length === 0;
+  const keyText = carried.map((i) => "🔑 " + (i.label ?? "Key")).join(" · ");
+  if (keyBadge.textContent !== keyText) keyBadge.textContent = keyText;
+  const prog = "Cleared " + clearedCount() + "/" + lots.length + " · 🥚 " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
+  if (progressBadge.textContent !== prog) progressBadge.textContent = prog;
+  const zone = zoneAt(lots, game.pos)?.address ?? STREET_NAME;
+  if (titleTag.textContent !== zone) titleTag.textContent = zone;
 
   // Neighbor status pill and chase vignette (worst state across all neighbors)
   if (neighbors.length) {
@@ -550,6 +520,9 @@ if (params.get("px") && params.get("pz")) {
 (window as unknown as { __nd: unknown }).__nd = {
   getState: () => ({
     house: house.id,
+    zone: titleTag.textContent,
+    cleared: [...game.cleared],
+    keys: [...game.inventory],
     x: game.pos.x,
     z: game.pos.z,
     yaw: game.yaw,

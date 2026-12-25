@@ -220,6 +220,22 @@ export const house1: HouseConfig = {
     // Basement Key on the bedroom dresser.
     { id: "basement-key", kind: "key", x: -1.7, z: -5.5, y: 1.0, unlocks: "basement" },
   ],
+  // Cartoon portrait on the living-room wall straight ahead of the front door
+  // (wall face at z = -0.9), at eye level, just right of the TV.
+  wallFrames: [
+    {
+      id: "portrait-living",
+      x: -1.65,
+      y: 1.65,
+      z: -0.895,
+      rotY: 0,
+      width: 0.75,
+      height: 1.0,
+      imageUrl: "./art/portrait-frame.jpg",
+      frameColor: 0x5a3418,
+    },
+  ],
+
   easterEggs: [
     // Golden Rubber Duck tucked in the back corner of the kitchen.
     { id: "golden-duck", kind: "duck", name: "Golden Rubber Duck", x: 5.6, z: -0.55, y: 0 },

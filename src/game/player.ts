@@ -60,6 +60,10 @@ export class Game {
   /** Seconds played this run (frozen on win or caught). */
   elapsed = 0;
   private lockedAtStart = new Map<string, boolean>();
+  /** Neighborhood: house ids whose basement door has been unlocked (kept across catches). */
+  readonly cleared = new Set<string>();
+  /** Neighborhood: set when a house is newly cleared; read (and cleared) by the HUD. */
+  lastCleared: string | null = null;
   /** Set when an Easter egg is found; read (and cleared) by the HUD. */
   lastEggFound: EasterEgg | null = null;
   /** False while paused or on a menu, so the run timer stops. */
@@ -97,6 +101,30 @@ export class Game {
     return this.crouching ? CROUCH_SPEED : WALK_SPEED;
   }
 
+  /** House id for a prefixed basement door, or null if this isn't a basement door. */
+  private basementHouse(doorId: string): string | null {
+    if (doorId === "basement") return this.house.id;
+    if (doorId.endsWith(":basement")) return doorId.slice(0, -":basement".length);
+    return null;
+  }
+
+  /** Neighborhood: mark houses cleared from saved progress (their basement doors start open). */
+  restoreCleared(ids: Iterable<string>): void {
+    for (const id of ids) this.cleared.add(id);
+    for (const d of this.doors) {
+      const h = this.basementHouse(d.door.id);
+      if (h && this.cleared.has(h)) {
+        d.door.locked = false;
+        d.open = 1;
+        d.target = 1;
+      }
+    }
+  }
+
+  get isNeighborhood(): boolean {
+    return !!this.house.lots;
+  }
+
   /** Back to the start: position, doors, crouch, and hiding (used by Try Again). */
   reset(): void {
     for (const d of this.doors) {
@@ -117,6 +145,9 @@ export class Game {
     this.elapsed = 0;
     this.lastEggFound = null;
     for (const d of this.doors) d.door.locked = this.lockedAtStart.get(d.door.id) ?? d.door.locked;
+    this.lastCleared = null;
+    // Cleared houses stay cleared (saved progress).
+    this.restoreCleared([]);
   }
 
   toggleCrouch(): void {
@@ -214,10 +245,11 @@ export class Game {
   promptFor(t: InteractTarget | null): string | null {
     if (!t) return null;
     if (t.type === "closet") return t.action === "exit" ? "Leave Closet" : "Hide in " + t.closet.name;
-    if (t.type === "item") return t.item.kind === "key" ? "Pick up Basement Key" : "Pick up";
+    if (t.type === "item") return t.item.kind === "key" ? "Pick up " + (t.item.label ?? "Basement Key") : "Pick up";
     if (t.type === "egg") return "Look at " + t.egg.name;
     if (t.door.door.locked) {
-      if (this.keyFor(t.door.door.id) && this.hasKey) return "Unlock " + t.door.door.name;
+      const key = this.keyFor(t.door.door.id);
+      if (key && this.inventory.has(key.id)) return "Unlock " + t.door.door.name;
       return t.door.door.lockedPrompt ?? t.door.door.name + " — Locked";
     }
     return (t.door.target === 1 ? "Close " : "Open ") + t.door.door.name;
@@ -235,7 +267,7 @@ export class Game {
     }
     if (t.type === "item") {
       this.inventory.add(t.item.id);
-      return this.showMessage(t.item.kind === "key" ? "Got the Basement Key!" : "Picked up");
+      return this.showMessage(t.item.kind === "key" ? "Got the " + (t.item.label ?? "Basement Key") + "!" : "Picked up");
     }
     if (t.type === "egg") {
       this.eggsFound.add(t.egg.id);
@@ -248,7 +280,14 @@ export class Game {
       if (key && this.inventory.has(key.id)) {
         d.door.locked = false;
         d.target = 1;
-        if (d.door.id === "basement") this.won = true;
+        const hid = this.basementHouse(d.door.id);
+        if (this.isNeighborhood && hid) {
+          if (!this.cleared.has(hid)) {
+            this.cleared.add(hid);
+            this.lastCleared = hid;
+          }
+          if (this.cleared.size >= (this.house.lots?.length ?? 1)) this.won = true;
+        } else if (hid) this.won = true;
         return null;
       }
       return this.showMessage(d.door.lockedPrompt ?? d.door.name + " — Locked");
