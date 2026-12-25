@@ -20,7 +20,7 @@ function part(w: number, h: number, d: number, color: number): THREE.Mesh {
  * The model faces -z (same as the player's yaw 0).
  */
 export function buildNeighbor(config: NeighborConfig): NeighborView {
-  const sweater = config.colors?.sweater ?? 0xd9782d;
+  const sweater = config.outfitColor ?? config.colors?.sweater ?? 0xd9782d;
   const pants = config.colors?.pants ?? 0x4a3a2c;
   const hat = config.colors?.hat ?? 0x5a4632;
   const skin = 0xe8b890;

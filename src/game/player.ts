@@ -5,7 +5,7 @@ import {
   type Collider,
   type Obb,
 } from "./collision";
-import type { Closet, Door, HouseConfig, Vec2 } from "./houses/types";
+import type { Closet, Door, EasterEgg, HouseConfig, ItemSpawn, Vec2 } from "./houses/types";
 
 export const EYE_STAND = 1.65;
 export const EYE_CROUCH = 1.0;
@@ -23,7 +23,9 @@ export interface DoorState {
 
 export type InteractTarget =
   | { type: "door"; door: DoorState }
-  | { type: "closet"; closet: Closet; action: "hide" | "exit" };
+  | { type: "closet"; closet: Closet; action: "hide" | "exit" }
+  | { type: "item"; item: ItemSpawn }
+  | { type: "egg"; egg: EasterEgg };
 
 export interface PlayerInput {
   /** Forward/back, -1..1. */
@@ -49,6 +51,19 @@ export class Game {
   /** Last message from an interaction (e.g. locked door). */
   message: string | null = null;
   private messageTimer = 0;
+  /** Ids of keys/items picked up this run. */
+  readonly inventory = new Set<string>();
+  /** Ids of Easter eggs found this run. */
+  readonly eggsFound = new Set<string>();
+  /** True once the basement door has been unlocked with the key. */
+  won = false;
+  /** Seconds played this run (frozen on win or caught). */
+  elapsed = 0;
+  private lockedAtStart = new Map<string, boolean>();
+  /** Set when an Easter egg is found; read (and cleared) by the HUD. */
+  lastEggFound: EasterEgg | null = null;
+  /** False while paused or on a menu, so the run timer stops. */
+  clockRunning = true;
 
   constructor(house: HouseConfig) {
     this.house = house;
@@ -60,6 +75,22 @@ export class Game {
     }));
     this.pos = { x: house.spawn.x, z: house.spawn.z };
     this.yaw = house.spawn.yaw;
+    for (const d of house.doors) this.lockedAtStart.set(d.id, d.locked);
+  }
+
+  get hasKey(): boolean {
+    return (this.house.items ?? []).some((i) => i.kind === "key" && this.inventory.has(i.id));
+  }
+
+  /** The key that unlocks a door, if the house has one. */
+  private keyFor(doorId: string): ItemSpawn | undefined {
+    return (this.house.items ?? []).find((i) => i.kind === "key" && i.unlocks === doorId);
+  }
+
+  private showMessage(text: string): string {
+    this.message = text;
+    this.messageTimer = 2.5;
+    return text;
   }
 
   get speed(): number {
@@ -80,6 +111,12 @@ export class Game {
     this.caught = false;
     this.message = null;
     this.messageTimer = 0;
+    this.inventory.clear();
+    this.eggsFound.clear();
+    this.won = false;
+    this.elapsed = 0;
+    this.lastEggFound = null;
+    for (const d of this.doors) d.door.locked = this.lockedAtStart.get(d.door.id) ?? d.door.locked;
   }
 
   toggleCrouch(): void {
@@ -111,8 +148,9 @@ export class Game {
       this.messageTimer -= dt;
       if (this.messageTimer <= 0) this.message = null;
     }
+    if (this.clockRunning && !this.won && !this.caught) this.elapsed += dt;
 
-    if (this.hiddenIn || this.caught) return; // can't walk while hidden or caught
+    if (this.hiddenIn || this.caught || this.won) return; // can't walk while hidden, caught, or after winning
 
     let mf = input.forward;
     let ms = input.strafe;
@@ -163,6 +201,12 @@ export class Game {
       const cz = (c.minZ + c.maxZ) / 2;
       consider({ x: cx, z: cz }, { type: "closet", closet: c, action: "hide" }, INTERACT_RANGE + 0.4);
     }
+    for (const item of this.house.items ?? []) {
+      if (!this.inventory.has(item.id)) consider(item, { type: "item", item }, INTERACT_RANGE);
+    }
+    for (const egg of this.house.easterEggs ?? []) {
+      if (!this.eggsFound.has(egg.id)) consider(egg, { type: "egg", egg }, INTERACT_RANGE);
+    }
     return best;
   }
 
@@ -170,7 +214,12 @@ export class Game {
   promptFor(t: InteractTarget | null): string | null {
     if (!t) return null;
     if (t.type === "closet") return t.action === "exit" ? "Leave Closet" : "Hide in " + t.closet.name;
-    if (t.door.door.locked) return t.door.door.lockedPrompt ?? t.door.door.name + " — Locked";
+    if (t.type === "item") return t.item.kind === "key" ? "Pick up Basement Key" : "Pick up";
+    if (t.type === "egg") return "Look at " + t.egg.name;
+    if (t.door.door.locked) {
+      if (this.keyFor(t.door.door.id) && this.hasKey) return "Unlock " + t.door.door.name;
+      return t.door.door.lockedPrompt ?? t.door.door.name + " — Locked";
+    }
     return (t.door.target === 1 ? "Close " : "Open ") + t.door.door.name;
   }
 
@@ -178,16 +227,31 @@ export class Game {
   interact(): string | null {
     const t = this.findTarget();
     if (!t) return null;
+    if (this.won) return null;
     if (t.type === "closet") {
       if (t.action === "exit") this.exitCloset();
       else this.hideIn(t.closet);
       return null;
     }
+    if (t.type === "item") {
+      this.inventory.add(t.item.id);
+      return this.showMessage(t.item.kind === "key" ? "Got the Basement Key!" : "Picked up");
+    }
+    if (t.type === "egg") {
+      this.eggsFound.add(t.egg.id);
+      this.lastEggFound = t.egg;
+      return null;
+    }
     const d = t.door;
     if (d.door.locked) {
-      this.message = d.door.lockedPrompt ?? d.door.name + " — Locked";
-      this.messageTimer = 2.5;
-      return this.message;
+      const key = this.keyFor(d.door.id);
+      if (key && this.inventory.has(key.id)) {
+        d.door.locked = false;
+        d.target = 1;
+        if (d.door.id === "basement") this.won = true;
+        return null;
+      }
+      return this.showMessage(d.door.lockedPrompt ?? d.door.name + " — Locked");
     }
     d.target = d.target === 1 ? 0 : 1;
     return null;

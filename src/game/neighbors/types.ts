@@ -11,8 +11,10 @@ import type { Vec2 } from "../houses/types";
 export interface NeighborConfig {
   id: string;
   name: string;
-  /** Personality key, e.g. "watchful". Used to pick behaviors in Split 4. */
+  /** Personality key, e.g. "watchful", "sprinter", "prowler". */
   personality?: string;
+  /** Main outfit color (sweater/coat) so each neighbor looks distinct. */
+  outfitColor?: number;
   /** Walking speed on patrol and while searching (m/s). */
   patrolSpeed: number;
   /** Running speed while chasing the player (m/s). */

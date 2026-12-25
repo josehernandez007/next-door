@@ -48,7 +48,65 @@ export interface DoorView {
 export interface World {
   scene: THREE.Scene;
   doors: DoorView[];
-  update(doors: DoorState[]): void;
+  update(doors: DoorState[], time?: number, hiddenIds?: Set<string>): void;
+}
+
+interface Prop {
+  id: string;
+  group: THREE.Group;
+  baseY: number;
+  spin: boolean;
+}
+
+function glow(color: number, emissive: number, intensity = 0.8): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: intensity, roughness: 0.35, metalness: 0.4 });
+}
+
+/** Floating brass Basement Key. */
+function keyProp(): THREE.Group {
+  const g = new THREE.Group();
+  const brass = glow(0xf2c14e, 0xb8860b, 0.7);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.022, 8, 16), brass);
+  ring.position.x = -0.13;
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.035), brass);
+  shaft.position.x = 0.04;
+  const tooth1 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.07, 0.03), brass);
+  tooth1.position.set(0.12, -0.045, 0);
+  const tooth2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.03), brass);
+  tooth2.position.set(0.06, -0.035, 0);
+  g.add(ring, shaft, tooth1, tooth2);
+  g.add(new THREE.PointLight(0xffc84a, 1.2, 2.2, 2));
+  return g;
+}
+
+function eggProp(kind: string | undefined): THREE.Group {
+  const g = new THREE.Group();
+  if (kind === "vhs") {
+    g.add(box(0.3, 0.05, 0.18, 0x15151a, 0, 0, 0));
+    g.add(box(0.2, 0.052, 0.1, 0xd8d0f0, 0, 0.002, 0.01, { emissive: 0x6a4fd0 }));
+  } else if (kind === "photo") {
+    // Framed picture: a little graveyard at night, a nod to Gravewatch.
+    g.add(box(0.7, 0.55, 0.05, 0x3a2a1a, 0, 0, 0));
+    g.add(box(0.6, 0.45, 0.02, 0x1c2340, 0, 0, 0.03, { emissive: 0x141a33 }));
+    g.add(box(0.6, 0.14, 0.022, 0x243d22, 0, -0.15, 0.035));
+    for (const [x, h] of [[-0.18, 0.14], [0.0, 0.18], [0.17, 0.12]] as const) {
+      g.add(box(0.09, h, 0.024, 0x9a9aa8, x, -0.2 + h / 2, 0.04));
+    }
+    g.add(box(0.08, 0.08, 0.024, 0xe8e4c8, 0.2, 0.14, 0.04, { emissive: 0xaaa888 }));
+  } else {
+    // Golden rubber duck
+    const gold = glow(0xffd23a, 0xc8900a, 0.6);
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), gold);
+    body.scale.set(1.2, 0.85, 1);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 10), gold);
+    head.position.set(0.1, 0.13, 0);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.08, 8), glow(0xff8c1a, 0xaa5500, 0.4));
+    beak.rotation.z = -Math.PI / 2;
+    beak.position.set(0.2, 0.12, 0);
+    g.add(body, head, beak);
+  }
+  g.add(new THREE.PointLight(0xd8b0ff, 0.8, 1.8, 2));
+  return g;
 }
 
 function addFurniture(scene: THREE.Scene, f: Furniture): void {
@@ -195,9 +253,18 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     scene.add(floor);
   }
   // Walkway from the gate to the porch
-  scene.add(box(1.6, 0.03, 9.8, 0x8d8a80, -2.6, 0.015, 11.9));
+  const indoors = house.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
+  const hx0 = Math.min(...indoors.map((r) => r.minX));
+  const hx1 = Math.max(...indoors.map((r) => r.maxX));
+  const hz0 = Math.min(...indoors.map((r) => r.minZ));
+  const hz1 = Math.max(...indoors.map((r) => r.maxZ));
+  const porch = house.rooms.find((r) => r.floor === "porch");
+  const frontDoor = house.doors.find((d) => d.id === "front");
+  const pathX = frontDoor ? frontDoor.hinge.x + frontDoor.width / 2 : house.spawn.x;
+  const porchFront = porch ? porch.maxZ : hz1;
+  scene.add(box(1.6, 0.03, Math.max(1, house.bounds.maxZ - porchFront - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + house.bounds.maxZ) / 2));
   // Porch steps
-  scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, -2.6, 0.03, 7.2));
+  scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront + 0.2));
 
   // Walls and fences
   for (const w of house.walls) {
@@ -249,47 +316,70 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     );
   }
 
-  // Roof and porch roof
-  scene.add(box(15.0, 0.3, 12.0, 0x3a2d2a, 0, WALL_HEIGHT + 0.15, -0.5));
-  // Pitched roof: two slanted slabs meeting at a ridge, plus gable ends.
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x3b2c2a, roughness: 0.9 });
-  const slope = Math.atan2(2.0, 6.0);
-  const slabLen = Math.hypot(6.0, 2.0) + 0.2;
+  // Roof sized to this house's footprint
+  const rw = hx1 - hx0 + 0.8;
+  const rd = hz1 - hz0 + 0.8;
+  const rcx = (hx0 + hx1) / 2;
+  const rcz = (hz0 + hz1) / 2;
+  scene.add(box(rw, 0.3, rd, 0x3a2d2a, rcx, WALL_HEIGHT + 0.15, rcz));
+  const roofMat = new THREE.MeshStandardMaterial({ color: house.id === "house3" ? 0x2a2430 : 0x3b2c2a, roughness: 0.9 });
+  const halfD = rd / 2;
+  const rise = Math.min(2.4, halfD * 0.34);
+  const slope = Math.atan2(rise, halfD);
+  const slabLen = Math.hypot(halfD, rise) + 0.2;
   for (const side of [-1, 1]) {
-    const slab = new THREE.Mesh(new THREE.BoxGeometry(15.0, 0.18, slabLen), roofMat);
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, slabLen), roofMat);
     slab.rotation.x = side * slope;
-    slab.position.set(0, WALL_HEIGHT + 0.3 + 1.0, -0.5 + side * 3.0);
+    slab.position.set(rcx, WALL_HEIGHT + 0.3 + rise / 2, rcz + side * (halfD / 2));
     scene.add(slab);
   }
   const gableShape = new THREE.Shape();
-  gableShape.moveTo(-5.8, 0);
-  gableShape.lineTo(5.8, 0);
-  gableShape.lineTo(0, 1.95);
+  gableShape.moveTo(-halfD + 0.2, 0);
+  gableShape.lineTo(halfD - 0.2, 0);
+  gableShape.lineTo(0, rise - 0.05);
   gableShape.closePath();
   const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.2, bevelEnabled: false });
-  for (const x of [-7.2, 7.0]) {
+  for (const x of [hx0 - 0.2, hx1]) {
     const g = new THREE.Mesh(gableGeo, new THREE.MeshStandardMaterial({ color: 0xbdae96, roughness: 0.9 }));
     g.rotation.y = Math.PI / 2;
-    g.position.set(x + 0.2, WALL_HEIGHT + 0.3, -0.5);
+    g.position.set(x + 0.2, WALL_HEIGHT + 0.3, rcz);
     scene.add(g);
   }
-  scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, 4.5, WALL_HEIGHT + 1.6, -3.5));
+  scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, rcx + rw * 0.28, WALL_HEIGHT + rise * 0.6 + 0.6, rcz - rd * 0.22));
   // Porch roof and posts
-  scene.add(box(6.4, 0.18, 2.3, 0x3a2d2a, 0, 2.6, 6.1));
-  for (const x of [-2.9, 2.9]) scene.add(box(0.16, 2.55, 0.16, 0xe8e0d0, x, 1.3, 6.9));
+  if (porch) {
+    const pw = porch.maxX - porch.minX + 0.4;
+    const pcx = (porch.minX + porch.maxX) / 2;
+    scene.add(box(pw, 0.18, porch.maxZ - porch.minZ + 0.3, 0x3a2d2a, pcx, 2.6, (porch.minZ + porch.maxZ) / 2));
+    for (const x of [porch.minX + 0.1, porch.maxX - 0.1]) scene.add(box(0.16, 2.55, 0.16, 0xe8e0d0, x, 1.3, porch.maxZ - 0.1));
+  }
 
-  // Windows: warm glow on the front, side, and back walls
+  // Windows: warm glow on the outside faces of the exterior walls
   const win = (x: number, y: number, z: number, w: number, h: number, alongX: boolean) => {
     scene.add(box(alongX ? w + 0.16 : 0.08, h + 0.16, alongX ? 0.08 : w + 0.16, 0xe8e0d0, x, y, z));
-    scene.add(
-      box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0xffc878, x, y, z, { emissive: 0xffa94d }),
-    );
+    scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0xffc878, x, y, z, { emissive: 0xffa94d }));
   };
-  win(-3.8, 1.6, 5.22, 1.6, 1.2, true);
-  win(3.8, 1.6, 5.22, 1.6, 1.2, true);
-  win(-7.22, 1.6, -3.5, 1.4, 1.1, false);
-  win(7.22, 1.6, 2.0, 1.4, 1.1, false);
-  win(-2.0, 1.6, -6.22, 1.6, 1.1, true);
+  const doorGaps = house.doors.map((d) => {
+    const dir = AXIS_DIR[d.axis];
+    return { x: d.hinge.x + (dir.x * d.width) / 2, z: d.hinge.z + (dir.z * d.width) / 2 };
+  });
+  for (const w of house.walls) {
+    if (w.kind !== "wall" || !w.id.startsWith("ext-")) continue;
+    const alongX = w.maxX - w.minX > w.maxZ - w.minZ;
+    const len = alongX ? w.maxX - w.minX : w.maxZ - w.minZ;
+    if (len < 3) continue;
+    const n = Math.max(1, Math.floor(len / 4.5));
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const x = alongX ? w.minX + t * len : (w.minX + w.maxX) / 2;
+      const z = alongX ? (w.minZ + w.maxZ) / 2 : w.minZ + t * len;
+      if (doorGaps.some((g) => Math.hypot(g.x - x, g.z - z) < 1.8)) continue;
+      // Push slightly outward from the house center.
+      const ox = alongX ? 0 : x < rcx ? -0.02 : 0.02;
+      const oz = alongX ? (z < rcz ? -0.02 : 0.02) : 0;
+      win(x + ox, 1.6, z + oz, 1.5, 1.15, alongX);
+    }
+  }
 
   // Closets: tall wooden wardrobes with slatted doors
   for (const c of house.closets) {
@@ -329,13 +419,35 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     scene.add(box(1.2, 1.0, 0.1, 0xffc878, x + 1.5, 2.2, z + (z > 17 ? -4.05 : 4.05), { emissive: 0xcc7a2a }));
   }
 
+  // Keys and Easter eggs: small glowing props that bob gently.
+  const props: Prop[] = [];
+  for (const item of house.items ?? []) {
+    const group = keyProp();
+    const baseY = (item.y ?? 0.8) + 0.22;
+    group.position.set(item.x, baseY, item.z);
+    scene.add(group);
+    props.push({ id: item.id, group, baseY, spin: true });
+  }
+  for (const egg of house.easterEggs ?? []) {
+    const group = eggProp(egg.kind);
+    const baseY = (egg.y ?? 0.8) + (egg.kind === "photo" ? 0 : 0.14);
+    group.position.set(egg.x, baseY, egg.z);
+    scene.add(group);
+    props.push({ id: egg.id, group, baseY, spin: egg.kind !== "photo" });
+  }
+
   return {
     scene,
     doors: views,
-    update(states) {
+    update(states, time = 0, hiddenIds) {
       for (const v of views) {
         const s = states.find((x) => x.door.id === v.state.door.id) ?? v.state;
         v.pivot.rotation.y = -s.door.swing * s.open * (Math.PI / 2);
+      }
+      for (const p of props) {
+        p.group.visible = !hiddenIds?.has(p.id);
+        p.group.position.y = p.baseY + Math.sin(time * 2.2 + p.baseY) * 0.05;
+        if (p.spin) p.group.rotation.y = time * 0.9;
       }
     },
   };
