@@ -1,4 +1,38 @@
 import type { HouseConfig } from "./types";
+import type { NeighborConfig } from "../neighbors/types";
+
+/**
+ * The Neighbor of House #1: a watchful patroller who loops through the porch,
+ * living room, bedroom, and kitchen.
+ */
+export const house1Neighbor: NeighborConfig = {
+  id: "neighbor-1",
+  name: "The Neighbor",
+  personality: "watchful",
+  patrolSpeed: 1.6,
+  chaseSpeed: 3.6,
+  visionRange: 9,
+  crouchVisionRange: 5,
+  visionHalfAngleDeg: 50,
+  searchDurationSec: 5,
+  catchRadius: 1.0,
+  spawn: { x: 3.0, z: -3.6, yaw: -Math.PI / 2 },
+  patrolWaypoints: [
+    { x: 3.0, z: -3.6 }, // bedroom
+    { x: 3.25, z: -0.2 }, // bedroom -> kitchen doorway
+    { x: 4.8, z: 0.8 }, // kitchen
+    { x: 5.0, z: 3.8 }, // kitchen, front
+    { x: 1.0, z: 2.05 }, // kitchen -> living doorway
+    { x: -1.2, z: 2.05 }, // living room
+    { x: -2.6, z: 4.2 }, // living room, by the front door
+    { x: -2.6, z: 6.2 }, // porch
+    { x: -2.6, z: 3.6 }, // back inside
+    { x: -3.95, z: -0.2 }, // living -> bedroom doorway
+    { x: -3.6, z: -2.6 }, // bedroom, west side
+    { x: -0.2, z: -3.6 }, // bedroom, middle
+  ],
+};
+
 
 /**
  * House #1: "14 Maple Lane".
@@ -179,7 +213,7 @@ export const house1: HouseConfig = {
   ],
 
   // Filled in later splits:
-  // neighborPatrol: [...],  // Split 2
+  neighbors: [house1Neighbor], // Split 2
   // items: [...],           // Split 3 (basement key)
   // easterEggs: [...],      // Split 4
 };

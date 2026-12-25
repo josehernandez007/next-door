@@ -206,3 +206,77 @@ body {
   border-radius: 10px;
   cursor: pointer;
 }
+
+#status-pill {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  background: rgba(10, 12, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(230, 240, 230, 0.8);
+  white-space: nowrap;
+}
+#status-pill.warn {
+  color: #ffd08a;
+  border-color: rgba(255, 190, 110, 0.6);
+}
+#status-pill.alert {
+  color: #fff;
+  background: rgba(170, 25, 20, 0.85);
+  border-color: rgba(255, 120, 100, 0.9);
+  animation: pill-pulse 0.7s ease-in-out infinite alternate;
+}
+@keyframes pill-pulse {
+  from { transform: translateX(-50%) scale(1); }
+  to { transform: translateX(-50%) scale(1.08); }
+}
+#vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s;
+  background: radial-gradient(ellipse at center, rgba(255, 0, 0, 0) 45%, rgba(170, 10, 10, 0.55) 100%);
+}
+#vignette.on {
+  opacity: 1;
+  animation: vignette-pulse 0.9s ease-in-out infinite alternate;
+}
+@keyframes vignette-pulse {
+  from { opacity: 0.65; }
+  to { opacity: 1; }
+}
+#caught {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(60, 0, 0, 0.6);
+  pointer-events: auto;
+}
+#caught[hidden] {
+  display: none;
+}
+#caught h1 {
+  color: #ff6a5a;
+  text-shadow: 0 0 18px rgba(255, 60, 40, 0.6);
+}
+#try-again {
+  margin-top: 18px;
+  padding: 12px 30px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #1a1208;
+  background: #f0b46a;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+}

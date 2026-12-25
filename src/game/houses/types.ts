@@ -7,6 +7,8 @@
  * front/back. y (height) is only used for drawing.
  */
 
+import type { NeighborConfig } from "../neighbors/types";
+
 export interface Vec2 {
   x: number;
   z: number;
@@ -139,6 +141,8 @@ export interface HouseConfig {
   /** Area the player can walk in (usually inside the fence). */
   bounds: Rect;
   neighborPatrol?: NeighborPatrol[];
+  /** Split 2: neighbors living in this house (see neighbors/types.ts). */
+  neighbors?: NeighborConfig[];
   items?: ItemSpawn[];
   easterEggs?: EasterEgg[];
 }
