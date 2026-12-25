@@ -197,6 +197,21 @@ export const house2: HouseConfig = {
     // Basement Key on the kitchen counter.
     { id: "basement-key", kind: "key", x: 7.55, z: -4.0, y: 0.96, unlocks: "basement" },
   ],
+  // Cartoon portrait on the entryway wall straight ahead of the front door,
+  // just right of the archway into the back hall (wall face at z = -1.9).
+  wallFrames: [
+    {
+      id: "portrait-entry",
+      x: 1.4,
+      y: 1.65,
+      z: -1.895,
+      rotY: 0,
+      width: 0.75,
+      height: 1.0,
+      imageUrl: "./art/portrait-frame-2.jpg",
+      frameColor: 0x5a3418,
+    },
+  ],
   easterEggs: [
     // Mysterious VHS tape tucked on the study desk.
     { id: "vhs-tape", kind: "vhs", name: "Mysterious VHS Tape", x: -4.75, z: -6.35, y: 0.78 },

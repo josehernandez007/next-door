@@ -597,7 +597,8 @@ function addStreet(scene: THREE.Scene, house: HouseConfig): void {
     const px = fd ? fd.hinge.x + fd.width / 2 : lot.frontDoor.x;
     const sx = px + 4.2;
     const sz = lot.lot.maxZ - 0.6;
-    scene.add(box(0.1, 1.5, 0.1, 0x4a3424, sx, 0.75, sz));
+    // Pole sits just behind the board (street side is +z) so it never covers the address.
+    scene.add(box(0.1, 1.5, 0.1, 0x4a3424, sx, 0.75, sz - 0.09));
     const canvas = document.createElement("canvas");
     canvas.width = 256;
     canvas.height = 64;

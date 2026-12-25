@@ -114,7 +114,7 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
         ...d,
         id: prefixed(id, d.id),
         hinge: { x: d.hinge.x + dx, z: d.hinge.z + dz },
-        lockedPrompt: d.locked ? d.name + " — Locked (Find the " + h.address + " Key)" : d.lockedPrompt,
+        lockedPrompt: d.locked ? d.name + " — Locked (Find the Basement Key)" : d.lockedPrompt,
       })),
     );
     world.closets.push(

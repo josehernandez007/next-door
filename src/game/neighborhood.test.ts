@@ -3,7 +3,7 @@ import { HOUSES } from "./houses";
 import { buildNeighborhood, zoneAt } from "./houses/neighborhood";
 import { validateHouse } from "./houses/validate";
 import { buildCollider, doorObb, overlapsAny } from "./collision";
-import { Game } from "./player";
+import { Game, pickKeyHouseIndex } from "./player";
 import { NeighborAI } from "./neighbors/neighborAi";
 import type { Vec2 } from "./houses/types";
 
@@ -100,7 +100,7 @@ describe("walkable neighborhood", () => {
   });
 });
 
-describe("house-specific keys and clearing", () => {
+describe("single random key and winning", () => {
   function face(game: Game, pos: Vec2, target: Vec2) {
     game.pos = { ...pos };
     game.yaw = yawTo(pos, target);
@@ -111,56 +111,61 @@ describe("house-specific keys and clearing", () => {
     return { x: o.cx, z: o.cz };
   }
 
-  it("a key only unlocks its own house's basement; clearing all 3 wins", () => {
-    const game = new Game(world);
-    const keys = world.items!.filter((i) => i.kind === "key");
-    expect(keys.map((k) => k.label)).toEqual(["14 Maple Lane Key", "27 Cedar Court Key", "88 Shadow Hill Key"]);
-
-    // Pick up House #1's key.
-    const k1 = keys[0];
-    face(game, { x: k1.x, z: k1.z + 1.1 }, k1);
-    expect(game.findTarget()?.type).toBe("item");
-    game.interact();
-    expect(game.inventory.has("house1:basement-key")).toBe(true);
-
-    // House #2's basement stays locked with the wrong key.
-    const b2 = doorCenter(game, "house2:basement");
-    face(game, { x: b2.x, z: b2.z + 1.1 }, b2);
-    game.interact();
-    expect(game.doors.find((d) => d.door.id === "house2:basement")!.door.locked).toBe(true);
-    expect(game.cleared.size).toBe(0);
-
-    // House #1's basement unlocks and clears House #1 only.
-    const b1 = doorCenter(game, "house1:basement");
-    face(game, { x: b1.x, z: b1.z + 1.1 }, b1);
-    game.interact();
-    expect(game.doors.find((d) => d.door.id === "house1:basement")!.door.locked).toBe(false);
-    expect([...game.cleared]).toEqual(["house1"]);
-    expect(game.lastCleared).toBe("house1");
-    expect(game.won).toBe(false);
-
-    // Getting caught resets keys and position but keeps cleared houses.
-    game.reset();
-    expect(game.inventory.size).toBe(0);
-    expect(game.pos).toEqual({ x: world.spawn.x, z: world.spawn.z });
-    expect(game.cleared.has("house1")).toBe(true);
-    expect(game.doors.find((d) => d.door.id === "house1:basement")!.door.locked).toBe(false);
-
-    for (const hid of ["house2", "house3"]) {
-      game.inventory.add(hid + ":basement-key");
-      const b = doorCenter(game, hid + ":basement");
-      face(game, { x: b.x, z: b.z + 1.1 }, b);
-      game.interact();
-      expect(game.cleared.has(hid)).toBe(true);
+  it("hides the single key in exactly one house, chosen deterministically by index", () => {
+    for (const idx of [0, 1, 2]) {
+      const game = new Game(world, idx);
+      const active = game.activeItems.filter((i) => i.kind === "key");
+      expect(active).toHaveLength(1);
+      expect(active[0].id).toBe("house" + (idx + 1) + ":basement-key");
+      expect(game.keyHouseId).toBe("house" + (idx + 1));
     }
-    expect(game.cleared.size).toBe(3);
-    expect(game.won).toBe(true);
+    expect(pickKeyHouseIndex(3, 4)).toBe(1);
+    expect(pickKeyHouseIndex(3, undefined, () => 0.99)).toBe(2);
+    // A key that isn't placed this run can't be picked up.
+    const game = new Game(world, 2);
+    const k1 = world.items!.find((i) => i.id === "house1:basement-key")!;
+    face(game, { x: k1.x, z: k1.z + 1.1 }, k1);
+    expect(game.findTarget()?.type).not.toBe("item");
   });
 
-  it("can carry several keys at once", () => {
-    const game = new Game(world);
-    for (const k of world.items!) game.inventory.add(k.id);
-    expect(game.inventory.size).toBe(3);
+  it("the key unlocks any basement and wins right away; reset picks a new run", () => {
+    const game = new Game(world, 0);
+    const b3 = doorCenter(game, "house3:basement");
+    face(game, { x: b3.x, z: b3.z + 1.1 }, b3);
+    game.interact();
+    expect(game.doors.find((d) => d.door.id === "house3:basement")!.door.locked).toBe(true);
+    expect(game.won).toBe(false);
+
+    const key = game.runKey!;
+    face(game, { x: key.x, z: key.z + 1.1 }, key);
+    expect(game.promptFor(game.findTarget())).toBe("Pick up Basement Key");
+    game.interact();
+    expect(game.hasKey).toBe(true);
+
+    // House #1's key opens House #3's basement and wins.
+    face(game, { x: b3.x, z: b3.z + 1.1 }, b3);
+    expect(game.promptFor(game.findTarget())).toBe("Unlock Basement Door");
+    game.interact();
+    expect(game.doors.find((d) => d.door.id === "house3:basement")!.door.locked).toBe(false);
+    expect(game.won).toBe(true);
+
+    game.reset();
+    expect(game.hasKey).toBe(false);
+    expect(game.won).toBe(false);
+    expect(game.activeItems.filter((i) => i.kind === "key")).toHaveLength(1);
+    expect(game.doors.filter((d) => d.door.id.endsWith(":basement")).every((d) => d.door.locked)).toBe(true);
+    expect(game.pos).toEqual({ x: world.spawn.x, z: world.spawn.z });
+  });
+
+  it("pause freezes the run timer", () => {
+    const game = new Game(world, 1);
+    game.clockRunning = true;
+    for (let i = 0; i < 60; i++) game.update(1 / 60, { forward: 0, strafe: 0 });
+    const t = game.elapsed;
+    expect(t).toBeGreaterThan(0.9);
+    game.clockRunning = false; // paused
+    for (let i = 0; i < 60; i++) game.update(1 / 60, { forward: 0, strafe: 0 });
+    expect(game.elapsed).toBe(t);
   });
 
   it("tracks all 3 Easter eggs", () => {
