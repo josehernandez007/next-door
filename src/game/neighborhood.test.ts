@@ -21,6 +21,8 @@ describe("walkable neighborhood", () => {
     expect(world.neighbors).toHaveLength(4);
     expect(world.easterEggs).toHaveLength(3);
     expect(world.wallFrames?.some((f) => f.id === "house1:portrait-living" && f.imageUrl === "./art/portrait-frame.jpg")).toBe(true);
+    expect(world.wallFrames?.some((f) => f.id === "house2:portrait-entry" && f.imageUrl === "./art/portrait-frame-2.jpg")).toBe(true);
+    expect(world.wallFrames?.some((f) => f.id === "house3:portrait-hall" && f.imageUrl === "./art/portrait-frame-3.jpg")).toBe(true);
     const ids = [...world.walls, ...world.doors, ...world.closets, ...world.items!, ...world.easterEggs!, ...world.neighbors!].map((x) => x.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(validateHouse(world)).toEqual([]);
