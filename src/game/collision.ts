@@ -1,0 +1,146 @@
+import type { Door, HouseConfig, Rect, Vec2 } from "./houses/types";
+
+export const PLAYER_RADIUS = 0.3;
+const EPS = 1e-9;
+
+export interface Obb {
+  cx: number;
+  cz: number;
+  /** Unit vector along the panel. */
+  dx: number;
+  dz: number;
+  halfLen: number;
+  halfThick: number;
+}
+
+export const AXIS_DIR: Record<Door["axis"], Vec2> = {
+  "+x": { x: 1, z: 0 },
+  "-x": { x: -1, z: 0 },
+  "+z": { x: 0, z: 1 },
+  "-z": { x: 0, z: -1 },
+};
+
+/** Door panel as an oriented box for a given open amount (0 closed .. 1 open). */
+export function doorObb(door: Door, open: number): Obb {
+  const base = AXIS_DIR[door.axis];
+  const a = door.swing * open * (Math.PI / 2);
+  const dx = base.x * Math.cos(a) - base.z * Math.sin(a);
+  const dz = base.x * Math.sin(a) + base.z * Math.cos(a);
+  const halfLen = door.width / 2;
+  return {
+    cx: door.hinge.x + dx * halfLen,
+    cz: door.hinge.z + dz * halfLen,
+    dx,
+    dz,
+    halfLen,
+    halfThick: (door.thickness ?? 0.08) / 2,
+  };
+}
+
+/** Push a circle out of an axis-aligned rectangle. Returns true if it overlapped. */
+export function pushOutOfRect(p: Vec2, r: number, b: Rect): boolean {
+  const cx = Math.max(b.minX, Math.min(p.x, b.maxX));
+  const cz = Math.max(b.minZ, Math.min(p.z, b.maxZ));
+  const ddx = p.x - cx;
+  const ddz = p.z - cz;
+  const d2 = ddx * ddx + ddz * ddz;
+  if (d2 >= r * r - EPS) return false;
+  if (d2 > 1e-12) {
+    const d = Math.sqrt(d2);
+    const push = r - d;
+    p.x += (ddx / d) * push;
+    p.z += (ddz / d) * push;
+    return true;
+  }
+  // Center is inside the rectangle: push out through the nearest side.
+  const left = p.x - b.minX;
+  const right = b.maxX - p.x;
+  const top = p.z - b.minZ;
+  const bottom = b.maxZ - p.z;
+  const m = Math.min(left, right, top, bottom);
+  if (m === left) p.x = b.minX - r;
+  else if (m === right) p.x = b.maxX + r;
+  else if (m === top) p.z = b.minZ - r;
+  else p.z = b.maxZ + r;
+  return true;
+}
+
+/** Push a circle out of an oriented box. */
+export function pushOutOfObb(p: Vec2, r: number, o: Obb): boolean {
+  const rx = p.x - o.cx;
+  const rz = p.z - o.cz;
+  // Local axes: u along the panel, v across it.
+  let u = rx * o.dx + rz * o.dz;
+  let v = -rx * o.dz + rz * o.dx;
+  const cu = Math.max(-o.halfLen, Math.min(u, o.halfLen));
+  const cv = Math.max(-o.halfThick, Math.min(v, o.halfThick));
+  const du = u - cu;
+  const dv = v - cv;
+  const d2 = du * du + dv * dv;
+  if (d2 >= r * r - EPS) return false;
+  if (d2 > 1e-12) {
+    const d = Math.sqrt(d2);
+    const push = r - d;
+    u += (du / d) * push;
+    v += (dv / d) * push;
+  } else {
+    const pu = o.halfLen - Math.abs(u);
+    const pv = o.halfThick - Math.abs(v);
+    if (pv <= pu) v = (v >= 0 ? 1 : -1) * (o.halfThick + r);
+    else u = (u >= 0 ? 1 : -1) * (o.halfLen + r);
+  }
+  p.x = o.cx + u * o.dx - v * o.dz;
+  p.z = o.cz + u * o.dz + v * o.dx;
+  return true;
+}
+
+export interface Collider {
+  rects: Rect[];
+  bounds: Rect;
+}
+
+/** Static solids for a house: walls, fences, furniture, closets. */
+export function buildCollider(house: HouseConfig): Collider {
+  const rects: Rect[] = [
+    ...house.walls,
+    ...house.furniture.filter((f) => f.solid !== false),
+    ...house.closets,
+  ];
+  return { rects, bounds: house.bounds };
+}
+
+/**
+ * Move the player by (dx, dz) in small steps, resolving collisions with
+ * static solids, door panels, and the outer bounds.
+ */
+export function moveWithCollision(
+  pos: Vec2,
+  dx: number,
+  dz: number,
+  collider: Collider,
+  doors: Obb[],
+  radius = PLAYER_RADIUS,
+): Vec2 {
+  const p = { x: pos.x, z: pos.z };
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.5)));
+  for (let s = 0; s < steps; s++) {
+    p.x += dx / steps;
+    p.z += dz / steps;
+    for (let iter = 0; iter < 3; iter++) {
+      for (const b of collider.rects) pushOutOfRect(p, radius, b);
+      for (const d of doors) pushOutOfObb(p, radius, d);
+      const b = collider.bounds;
+      p.x = Math.max(b.minX + radius, Math.min(b.maxX - radius, p.x));
+      p.z = Math.max(b.minZ + radius, Math.min(b.maxZ - radius, p.z));
+    }
+  }
+  return p;
+}
+
+/** True if a circle at p overlaps any solid (used by tests and validation). */
+export function overlapsAny(p: Vec2, collider: Collider, doors: Obb[], radius = PLAYER_RADIUS): boolean {
+  const q = { x: p.x, z: p.z };
+  for (const b of collider.rects) if (pushOutOfRect(q, radius, b)) return true;
+  for (const d of doors) if (pushOutOfObb(q, radius, d)) return true;
+  return false;
+}

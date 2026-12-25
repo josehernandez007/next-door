@@ -1,0 +1,189 @@
+import {
+  buildCollider,
+  doorObb,
+  moveWithCollision,
+  type Collider,
+  type Obb,
+} from "./collision";
+import type { Closet, Door, HouseConfig, Vec2 } from "./houses/types";
+
+export const EYE_STAND = 1.65;
+export const EYE_CROUCH = 1.0;
+export const WALK_SPEED = 3.2;
+export const CROUCH_SPEED = 1.6;
+export const INTERACT_RANGE = 2.3;
+const DOOR_SWING_SECONDS = 0.45;
+
+export interface DoorState {
+  door: Door;
+  /** 0 = closed, 1 = open. */
+  open: number;
+  target: 0 | 1;
+}
+
+export type InteractTarget =
+  | { type: "door"; door: DoorState }
+  | { type: "closet"; closet: Closet; action: "hide" | "exit" };
+
+export interface PlayerInput {
+  /** Forward/back, -1..1. */
+  forward: number;
+  /** Strafe right/left, -1..1. */
+  strafe: number;
+}
+
+/**
+ * Game rules for Split 1, kept free of Three.js so they can be unit tested.
+ */
+export class Game {
+  readonly house: HouseConfig;
+  readonly collider: Collider;
+  readonly doors: DoorState[];
+  pos: Vec2;
+  yaw: number;
+  crouching = false;
+  eyeHeight = EYE_STAND;
+  hiddenIn: Closet | null = null;
+  /** Last message from an interaction (e.g. locked door). */
+  message: string | null = null;
+  private messageTimer = 0;
+
+  constructor(house: HouseConfig) {
+    this.house = house;
+    this.collider = buildCollider(house);
+    this.doors = house.doors.map((door) => ({
+      door,
+      open: door.startsOpen ? 1 : 0,
+      target: door.startsOpen ? 1 : 0,
+    }));
+    this.pos = { x: house.spawn.x, z: house.spawn.z };
+    this.yaw = house.spawn.yaw;
+  }
+
+  get speed(): number {
+    return this.crouching ? CROUCH_SPEED : WALK_SPEED;
+  }
+
+  toggleCrouch(): void {
+    this.crouching = !this.crouching;
+  }
+
+  doorObbs(): Obb[] {
+    return this.doors.map((d) => doorObb(d.door, d.open));
+  }
+
+  /** Direction the camera looks, flattened. */
+  facing(): Vec2 {
+    return { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
+  }
+
+  update(dt: number, input: PlayerInput): void {
+    // Doors swing smoothly.
+    for (const d of this.doors) {
+      const step = dt / DOOR_SWING_SECONDS;
+      if (d.open < d.target) d.open = Math.min(d.target, d.open + step);
+      else if (d.open > d.target) d.open = Math.max(d.target, d.open - step);
+    }
+
+    // Eye height eases between standing and crouching.
+    const wantEye = this.crouching ? EYE_CROUCH : EYE_STAND;
+    this.eyeHeight += (wantEye - this.eyeHeight) * Math.min(1, dt * 10);
+
+    if (this.messageTimer > 0) {
+      this.messageTimer -= dt;
+      if (this.messageTimer <= 0) this.message = null;
+    }
+
+    if (this.hiddenIn) return; // can't walk while hidden
+
+    let mf = input.forward;
+    let ms = input.strafe;
+    const mag = Math.hypot(mf, ms);
+    if (mag > 1) {
+      mf /= mag;
+      ms /= mag;
+    }
+    if (mf === 0 && ms === 0) return;
+    const f = this.facing();
+    const rx = Math.cos(this.yaw);
+    const rz = -Math.sin(this.yaw);
+    const dist = this.speed * dt;
+    const dx = (f.x * mf + rx * ms) * dist;
+    const dz = (f.z * mf + rz * ms) * dist;
+    this.pos = moveWithCollision(this.pos, dx, dz, this.collider, this.doorObbs());
+  }
+
+  /** What the player is aiming at within reach, if anything. */
+  findTarget(): InteractTarget | null {
+    if (this.hiddenIn) return { type: "closet", closet: this.hiddenIn, action: "exit" };
+    const f = this.facing();
+    let best: InteractTarget | null = null;
+    let bestScore = Infinity;
+
+    const consider = (point: Vec2, target: InteractTarget, range: number) => {
+      const vx = point.x - this.pos.x;
+      const vz = point.z - this.pos.z;
+      const dist = Math.hypot(vx, vz);
+      if (dist > range || dist < 1e-6) return;
+      const dot = (vx / dist) * f.x + (vz / dist) * f.z;
+      if (dot < 0.55) return; // must be looking roughly at it
+      const score = dist + (1 - dot) * 2;
+      if (score < bestScore) {
+        bestScore = score;
+        best = target;
+      }
+    };
+
+    for (const d of this.doors) {
+      const closed = doorObb(d.door, 0);
+      const now = doorObb(d.door, d.open);
+      consider({ x: closed.cx, z: closed.cz }, { type: "door", door: d }, INTERACT_RANGE);
+      consider({ x: now.cx, z: now.cz }, { type: "door", door: d }, INTERACT_RANGE);
+    }
+    for (const c of this.house.closets) {
+      const cx = (c.minX + c.maxX) / 2;
+      const cz = (c.minZ + c.maxZ) / 2;
+      consider({ x: cx, z: cz }, { type: "closet", closet: c, action: "hide" }, INTERACT_RANGE + 0.4);
+    }
+    return best;
+  }
+
+  /** Prompt text for the current target. */
+  promptFor(t: InteractTarget | null): string | null {
+    if (!t) return null;
+    if (t.type === "closet") return t.action === "exit" ? "Leave Closet" : "Hide in " + t.closet.name;
+    if (t.door.door.locked) return t.door.door.lockedPrompt ?? t.door.door.name + " — Locked";
+    return (t.door.target === 1 ? "Close " : "Open ") + t.door.door.name;
+  }
+
+  /** Use whatever the player is aiming at. Returns the prompt/result text. */
+  interact(): string | null {
+    const t = this.findTarget();
+    if (!t) return null;
+    if (t.type === "closet") {
+      if (t.action === "exit") this.exitCloset();
+      else this.hideIn(t.closet);
+      return null;
+    }
+    const d = t.door;
+    if (d.door.locked) {
+      this.message = d.door.lockedPrompt ?? d.door.name + " — Locked";
+      this.messageTimer = 2.5;
+      return this.message;
+    }
+    d.target = d.target === 1 ? 0 : 1;
+    return null;
+  }
+
+  hideIn(c: Closet): void {
+    this.hiddenIn = c;
+    this.pos = { x: c.inside.x, z: c.inside.z };
+    this.yaw = c.hiddenYaw;
+  }
+
+  exitCloset(): void {
+    if (!this.hiddenIn) return;
+    this.pos = { x: this.hiddenIn.exit.x, z: this.hiddenIn.exit.z };
+    this.hiddenIn = null;
+  }
+}
