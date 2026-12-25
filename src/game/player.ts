@@ -44,6 +44,8 @@ export class Game {
   crouching = false;
   eyeHeight = EYE_STAND;
   hiddenIn: Closet | null = null;
+  /** Set by the Neighbor when he catches the player (Split 2). */
+  caught = false;
   /** Last message from an interaction (e.g. locked door). */
   message: string | null = null;
   private messageTimer = 0;
@@ -62,6 +64,22 @@ export class Game {
 
   get speed(): number {
     return this.crouching ? CROUCH_SPEED : WALK_SPEED;
+  }
+
+  /** Back to the start: position, doors, crouch, and hiding (used by Try Again). */
+  reset(): void {
+    for (const d of this.doors) {
+      d.open = d.door.startsOpen ? 1 : 0;
+      d.target = d.door.startsOpen ? 1 : 0;
+    }
+    this.pos = { x: this.house.spawn.x, z: this.house.spawn.z };
+    this.yaw = this.house.spawn.yaw;
+    this.crouching = false;
+    this.eyeHeight = EYE_STAND;
+    this.hiddenIn = null;
+    this.caught = false;
+    this.message = null;
+    this.messageTimer = 0;
   }
 
   toggleCrouch(): void {
@@ -94,7 +112,7 @@ export class Game {
       if (this.messageTimer <= 0) this.message = null;
     }
 
-    if (this.hiddenIn) return; // can't walk while hidden
+    if (this.hiddenIn || this.caught) return; // can't walk while hidden or caught
 
     let mf = input.forward;
     let ms = input.strafe;

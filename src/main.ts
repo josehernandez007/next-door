@@ -4,6 +4,8 @@ import { buildWorld } from "./scene";
 import { getHouse } from "./game/houses";
 import { validateHouse } from "./game/houses/validate";
 import { Game } from "./game/player";
+import { NeighborAI } from "./game/neighbors/neighborAi";
+import { buildNeighbor } from "./game/neighbors/neighborMesh";
 
 const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const hud = document.getElementById("hud") as HTMLDivElement;
@@ -27,6 +29,10 @@ const problems = validateHouse(house);
 if (problems.length) console.warn("House data problems:", problems);
 const game = new Game(house);
 const world = buildWorld(house, game.doors);
+const neighborConfig = house.neighbors?.[0];
+const neighbor = neighborConfig ? new NeighborAI(neighborConfig, house, game.collider, game.doors) : null;
+const neighborView = neighborConfig ? buildNeighbor(neighborConfig) : null;
+if (neighborView) world.scene.add(neighborView.group);
 
 let pitch = 0;
 let bobPhase = 0;
@@ -39,6 +45,10 @@ hud.innerHTML =
   '<div id="crosshair"></div>' +
   '<div id="prompt" hidden></div>' +
   '<div id="hidden-badge" hidden>HIDDEN</div>' +
+  '<div id="status-pill" class="safe">SAFE</div>' +
+  '<div id="vignette"></div>' +
+  '<div id="caught" hidden><div class="card"><h1>CAUGHT!</h1><p class="sub">The Neighbor got you.</p>' +
+  '<button id="try-again" type="button">Try Again</button></div></div>' +
   '<div id="slats" hidden></div>' +
   '<div id="title-tag">' + house.address + "</div>" +
   '<div id="stick" hidden><div id="knob"></div></div>' +
@@ -48,7 +58,7 @@ hud.innerHTML =
   "</div>" +
   '<div id="overlay"><div class="card">' +
   "<h1>NEXT DOOR</h1>" +
-  '<p class="sub">Split 1 · House #1, ' + house.address + "</p>" +
+  '<p class="sub">Split 2 · House #1, ' + house.address + "</p>" +
   '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to open doors and hide in closets · <b>Esc</b> to pause</p>' +
   '<p id="hint-touch">Left thumb to walk · drag on the right side to look · <b>Crouch</b> and <b>Interact</b> buttons</p>' +
   '<button id="start" type="button">' + (isTouch ? "Tap to start" : "Click to start") + "</button>" +
@@ -63,6 +73,26 @@ const stick = document.getElementById("stick")!;
 const knob = document.getElementById("knob")!;
 const touchButtons = document.getElementById("touch-buttons")!;
 const crouchBtn = document.getElementById("btn-crouch") as HTMLButtonElement;
+const statusPill = document.getElementById("status-pill")!;
+const vignette = document.getElementById("vignette")!;
+const caughtEl = document.getElementById("caught")!;
+const tryAgainBtn = document.getElementById("try-again") as HTMLButtonElement;
+let caughtShown = false;
+
+function tryAgain() {
+  if (!caughtShown) return;
+  game.reset();
+  neighbor?.reset();
+  caughtShown = false;
+  caughtEl.hidden = true;
+  pitch = 0;
+  start();
+}
+tryAgainBtn.addEventListener("click", tryAgain);
+tryAgainBtn.addEventListener("touchend", (e) => {
+  e.preventDefault();
+  tryAgain();
+});
 const interactBtn = document.getElementById("btn-interact") as HTMLButtonElement;
 hud.classList.toggle("touch", isTouch);
 
@@ -86,7 +116,7 @@ overlay.addEventListener("click", (e) => {
   if (isTouch && e.target === overlay) start();
 });
 document.addEventListener("pointerlockchange", () => {
-  if (!isTouch && document.pointerLockElement !== canvas && playing) pause();
+  if (!isTouch && document.pointerLockElement !== canvas && playing && !caughtShown) pause();
 });
 
 // ---------- Desktop input ----------
@@ -94,6 +124,10 @@ window.addEventListener("keydown", (e) => {
   if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
+  if (caughtShown) {
+    if (e.code === "Space" || e.code === "Enter" || e.code === "NumpadEnter") tryAgain();
+    return;
+  }
   if (!playing) return;
   if ((e.code === "KeyC" || e.code === "ShiftLeft" || e.code === "ShiftRight") && !game.hiddenIn) {
     game.toggleCrouch();
@@ -223,6 +257,18 @@ function frame(now: number) {
       ms += joy.x;
     }
   }
+  if (playing && neighbor && !game.caught) {
+    neighbor.update(dt, { pos: game.pos, crouching: game.crouching, hidden: !!game.hiddenIn });
+    if (neighbor.state === "caught") {
+      game.caught = true;
+      caughtShown = true;
+      caughtEl.hidden = false;
+      keys.clear();
+      joy.id = -1;
+      stick.hidden = true;
+      if (document.pointerLockElement) document.exitPointerLock?.();
+    }
+  }
   const before = { x: game.pos.x, z: game.pos.z };
   game.update(dt, { forward: mf, strafe: ms });
   const moved = Math.hypot(game.pos.x - before.x, game.pos.z - before.z);
@@ -257,6 +303,30 @@ function frame(now: number) {
   crouchBtn.classList.toggle("on", game.crouching);
   crouchBtn.textContent = game.crouching ? "Stand" : "Crouch";
 
+  // Neighbor status pill and chase vignette
+  if (neighbor) {
+    let label = "SAFE";
+    let cls = "safe";
+    if (game.caught) {
+      label = "CAUGHT";
+      cls = "alert";
+    } else if (neighbor.state === "chase") {
+      label = "CHASING!";
+      cls = "alert";
+    } else if (neighbor.state === "search") {
+      label = game.hiddenIn ? "HIDDEN · HE'S LOOKING…" : "HE'S LOOKING…";
+      cls = "warn";
+    } else if (game.hiddenIn) {
+      label = "HIDDEN · SAFE";
+    }
+    if (statusPill.textContent !== label) statusPill.textContent = label;
+    statusPill.className = cls;
+    vignette.classList.toggle("on", neighbor.state === "chase" && !game.caught);
+    neighborView?.update(neighbor, dt, now / 1000);
+  } else {
+    statusPill.hidden = true;
+  }
+
   world.update(game.doors);
   renderer.render(world.scene, camera);
 }
@@ -269,6 +339,11 @@ if (params.get("shot") === "1") {
   touchButtons.hidden = !isTouch;
 }
 
+if (params.get("px") && params.get("pz")) {
+  game.pos = { x: Number(params.get("px")), z: Number(params.get("pz")) };
+  if (params.get("yaw")) game.yaw = Number(params.get("yaw"));
+}
+
 // Exposed for automated checks (read-only use).
 (window as unknown as { __nd: unknown }).__nd = {
   getState: () => ({
@@ -279,6 +354,10 @@ if (params.get("shot") === "1") {
     crouching: game.crouching,
     eyeHeight: game.eyeHeight,
     hidden: game.hiddenIn?.id ?? null,
+    caught: game.caught,
+    neighbor: neighbor
+      ? { x: neighbor.pos.x, z: neighbor.pos.z, yaw: neighbor.yaw, state: neighbor.state, sees: neighbor.seesPlayer }
+      : null,
     doors: game.doors.map((d) => ({ id: d.door.id, open: d.open })),
   }),
 };
