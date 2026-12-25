@@ -117,6 +117,8 @@ export interface ItemSpawn extends Vec2 {
   y?: number;
   /** Door this item unlocks. */
   unlocks?: string;
+  /** Display name, e.g. "14 Maple Lane Key". */
+  label?: string;
 }
 
 export type EasterEggKind = "duck" | "vhs" | "photo";
@@ -175,4 +177,7 @@ export interface HouseConfig {
   easterEggs?: EasterEgg[];
   /** Framed pictures on the walls. */
   wallFrames?: WallFrameConfig[];
+  /** Set when this config is a composed neighborhood street. */
+  lots?: import("./neighborhood").Lot[];
+  street?: import("./neighborhood").StreetLayout;
 }
