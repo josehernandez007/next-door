@@ -100,12 +100,9 @@ export interface Lamp {
   distance: number;
 }
 
-// ---------- Optional fields for later splits ----------
-
 /** Split 2: a neighbor's patrol route. */
 export interface NeighborPatrol {
   neighborId: string;
-  /** Personality key, e.g. "grumpy", "sleepy". Used from Split 4. */
   personality?: string;
   waypoints: Vec2[];
   walkSpeed?: number;
@@ -116,21 +113,35 @@ export interface NeighborPatrol {
 export interface ItemSpawn extends Vec2 {
   id: string;
   kind: "key" | "note" | "tool";
+  /** Height of the surface it floats above (m). Default 0.8. */
+  y?: number;
   /** Door this item unlocks. */
   unlocks?: string;
 }
+
+export type EasterEggKind = "duck" | "vhs" | "photo";
 
 /** Split 4: hidden secrets. */
 export interface EasterEgg extends Vec2 {
   id: string;
   name: string;
+  /** Which secret prop to draw. */
+  kind?: EasterEggKind;
+  /** Height of the surface it sits on (m). Default 0.8. */
+  y?: number;
   hint?: string;
 }
+
+export type Difficulty = "Easy" | "Medium" | "Hard";
 
 export interface HouseConfig {
   id: string;
   name: string;
   address: string;
+  /** Shown on the house picker card. */
+  difficulty: Difficulty;
+  /** One short line describing the house on the picker. */
+  tagline: string;
   rooms: Room[];
   walls: WallSegment[];
   doors: Door[];
@@ -141,7 +152,7 @@ export interface HouseConfig {
   /** Area the player can walk in (usually inside the fence). */
   bounds: Rect;
   neighborPatrol?: NeighborPatrol[];
-  /** Split 2: neighbors living in this house (see neighbors/types.ts). */
+  /** Neighbors living in this house (one or more). */
   neighbors?: NeighborConfig[];
   items?: ItemSpawn[];
   easterEggs?: EasterEgg[];

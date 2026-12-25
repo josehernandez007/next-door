@@ -7,8 +7,9 @@ import type { NeighborConfig } from "../neighbors/types";
  */
 export const house1Neighbor: NeighborConfig = {
   id: "neighbor-1",
-  name: "The Neighbor",
-  personality: "watchful",
+  name: "Mr. Grump",
+  personality: "grumpy",
+  outfitColor: 0xd9782d, // orange sweater
   patrolSpeed: 1.6,
   chaseSpeed: 3.6,
   visionRange: 9,
@@ -61,6 +62,8 @@ export const house1: HouseConfig = {
   id: "house1",
   name: "House #1",
   address: "14 Maple Lane",
+  difficulty: "Easy",
+  tagline: "A small bungalow. Mr. Grump keeps a steady, balanced patrol.",
   bounds: { minX: -12, maxX: 12, minZ: -6, maxZ: 17 },
   spawn: { x: -2.6, z: 13.5, yaw: 0 },
 
@@ -157,7 +160,7 @@ export const house1: HouseConfig = {
       width: 1.1,
       swing: 1,
       locked: true,
-      lockedPrompt: "Basement Door — Locked (Key coming in Split 3)",
+      lockedPrompt: "Basement Door — Locked (Find the key)",
       color: 0x3d4a3a,
     },
   ],
@@ -212,8 +215,13 @@ export const house1: HouseConfig = {
     { x: 0, y: 2.6, z: 6.2, color: 0xffc070, intensity: 10, distance: 7 },
   ],
 
-  // Filled in later splits:
-  neighbors: [house1Neighbor], // Split 2
-  // items: [...],           // Split 3 (basement key)
-  // easterEggs: [...],      // Split 4
+  neighbors: [house1Neighbor],
+  items: [
+    // Basement Key on the bedroom dresser.
+    { id: "basement-key", kind: "key", x: -1.7, z: -5.5, y: 1.0, unlocks: "basement" },
+  ],
+  easterEggs: [
+    // Golden Rubber Duck tucked in the back corner of the kitchen.
+    { id: "golden-duck", kind: "duck", name: "Golden Rubber Duck", x: 5.6, z: -0.55, y: 0 },
+  ],
 };

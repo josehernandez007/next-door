@@ -21,7 +21,7 @@ describe("house config", () => {
     for (const id of ["yard", "porch", "living", "kitchen", "bedroom"]) expect(rooms).toContain(id);
     const basement = house1.doors.find((d) => d.id === "basement");
     expect(basement?.locked).toBe(true);
-    expect(basement?.lockedPrompt).toBe("Basement Door — Locked (Key coming in Split 3)");
+    expect(basement?.lockedPrompt).toBe("Basement Door — Locked (Find the key)");
     expect(house1.closets).toHaveLength(2);
   });
 
@@ -77,12 +77,12 @@ describe("collision", () => {
     const game = new Game(house1);
     game.pos = { x: 5.15, z: -4.4 };
     game.yaw = 0; // face -z, toward the basement door
-    expect(game.promptFor(game.findTarget())).toBe("Basement Door — Locked (Key coming in Split 3)");
+    expect(game.promptFor(game.findTarget())).toBe("Basement Door — Locked (Find the key)");
     game.interact();
     run(game, 1);
     const basement = game.doors.find((d) => d.door.id === "basement")!;
     expect(basement.open).toBe(0);
-    expect(game.message).toBe("Basement Door — Locked (Key coming in Split 3)");
+    expect(game.message).toBe("Basement Door — Locked (Find the key)");
     run(game, 2, { forward: 1, strafe: 0 });
     expect(game.pos.z).toBeGreaterThanOrEqual(-6 + 0.3 - 1e-6);
   });

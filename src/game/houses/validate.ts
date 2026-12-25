@@ -56,7 +56,24 @@ export function validateHouse(h: HouseConfig): string[] {
     if (overlapsAny(c.exit, collider, closedDoors)) errors.push("closet \"" + c.id + "\" exit is blocked");
   }
 
+  // Neighbor spawns and patrol waypoints must be inside the bounds and not inside walls/furniture/closets.
+  for (const n of h.neighbors ?? []) {
+    if (n.patrolWaypoints.length === 0) errors.push("neighbor " + n.id + " has no waypoints");
+    const pts = [...n.patrolWaypoints, ...(n.spawn ? [n.spawn] : [])];
+    pts.forEach((p, i) => {
+      if (!inside(h.bounds, p)) errors.push("neighbor " + n.id + " point " + i + " is outside bounds");
+      else if (collider.rects.some((r) => p.x > r.minX && p.x < r.maxX && p.z > r.minZ && p.z < r.maxZ))
+        errors.push("neighbor " + n.id + " point " + i + " is inside a solid");
+    });
+  }
+  for (const e of h.easterEggs ?? []) {
+    checkId("easterEgg", e.id);
+    if (!inside(h.bounds, e)) errors.push("easter egg " + e.id + " is outside bounds");
+  }
+  if (!h.difficulty) errors.push("house has no difficulty");
+
   for (const item of h.items ?? []) {
+    checkId("item", item.id);
     if (item.unlocks && !doorIds.has(item.unlocks))
       errors.push("item \"" + item.id + "\" unlocks unknown door \"" + item.unlocks + "\"");
   }
