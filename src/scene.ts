@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { AXIS_DIR } from "./game/collision";
 import type { DoorState } from "./game/player";
-import type { Door, Furniture, HouseConfig, Rect } from "./game/houses/types";
+import type { Door, Furniture, HouseConfig, Rect, WallFrameConfig } from "./game/houses/types";
 
 export const WALL_HEIGHT = 2.8;
 
@@ -215,6 +215,61 @@ function doorPivot(door: Door): THREE.Group {
   return pivot;
 }
 
+const frameTextureLoader = new THREE.TextureLoader();
+
+/**
+ * A 3D wooden picture frame: backing, 4 border bars, and the artwork plane
+ * set slightly in front of the backing so nothing z-fights. Built facing +z,
+ * then turned by `rotY` so the picture faces into the room.
+ */
+function wallFrame(f: WallFrameConfig): THREE.Group {
+  const g = new THREE.Group();
+  const border = 0.07;
+  const depth = 0.05;
+  const outerW = f.width + border * 2;
+  const outerH = f.height + border * 2;
+  const wood = new THREE.MeshStandardMaterial({ color: f.frameColor ?? 0x5a3418, roughness: 0.55 });
+
+  // Backing: starts a few mm off the wall.
+  const backing = new THREE.Mesh(new THREE.BoxGeometry(outerW, outerH, 0.02), wood);
+  backing.position.z = 0.004 + 0.01;
+  g.add(backing);
+
+  // Four border bars, standing proud of the backing.
+  const barZ = 0.004 + depth / 2;
+  for (const sy of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(outerW, border, depth), wood);
+    bar.position.set(0, sy * (f.height / 2 + border / 2), barZ);
+    g.add(bar);
+  }
+  for (const sx of [-1, 1]) {
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(border, f.height, depth), wood);
+    bar.position.set(sx * (f.width / 2 + border / 2), 0, barZ);
+    g.add(bar);
+  }
+
+  // Artwork, just in front of the backing (backing front face is at z = 0.024).
+  const texture = frameTextureLoader.load(f.imageUrl);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const art = new THREE.Mesh(
+    new THREE.PlaneGeometry(f.width, f.height),
+    // Unlit so the cartoon portrait stays bright and readable in the dim evening light.
+    new THREE.MeshBasicMaterial({ map: texture }),
+  );
+  art.position.z = 0.03;
+  g.add(art);
+
+  // Soft warm picture light in front of the frame.
+  const light = new THREE.PointLight(0xffe2b8, 1.2, 3, 1.6);
+  light.position.set(0, 0.3, 0.6);
+  g.add(light);
+
+  g.position.set(f.x, f.y, f.z);
+  g.rotation.y = f.rotY;
+  g.name = "wall-frame:" + f.id;
+  return g;
+}
+
 export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1d36);
@@ -418,6 +473,9 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     scene.add(r);
     scene.add(box(1.2, 1.0, 0.1, 0xffc878, x + 1.5, 2.2, z + (z > 17 ? -4.05 : 4.05), { emissive: 0xcc7a2a }));
   }
+
+  // Framed pictures on the walls
+  for (const f of house.wallFrames ?? []) scene.add(wallFrame(f));
 
   // Keys and Easter eggs: small glowing props that bob gently.
   const props: Prop[] = [];

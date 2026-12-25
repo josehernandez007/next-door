@@ -134,6 +134,23 @@ export interface EasterEgg extends Vec2 {
 
 export type Difficulty = "Easy" | "Medium" | "Hard";
 
+/** A framed picture hanging on a wall. Add more frames by adding entries. */
+export interface WallFrameConfig {
+  id: string;
+  /** Center of the frame, in meters. Put x/z just off the wall surface. */
+  x: number;
+  y: number;
+  z: number;
+  /** Rotation around Y (radians). 0 = picture faces +z; Math.PI = faces -z; ±Math.PI / 2 = faces ±x. */
+  rotY: number;
+  /** Artwork size (not counting the wooden border). */
+  width: number;
+  height: number;
+  /** Relative image path, e.g. "./art/portrait-frame.jpg". */
+  imageUrl: string;
+  frameColor?: number;
+}
+
 export interface HouseConfig {
   id: string;
   name: string;
@@ -156,4 +173,6 @@ export interface HouseConfig {
   neighbors?: NeighborConfig[];
   items?: ItemSpawn[];
   easterEggs?: EasterEgg[];
+  /** Framed pictures on the walls. */
+  wallFrames?: WallFrameConfig[];
 }
