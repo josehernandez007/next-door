@@ -436,3 +436,47 @@ body {
   #progress-badge { font-size: 11px; padding: 3px 8px; }
   #status-pill { font-size: 11px; padding: 3px 9px; letter-spacing: 1px; }
 }
+
+/* Single-key hunt + pause button */
+#key-badge.seeking {
+  background: rgba(10, 12, 18, 0.55);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: rgba(240, 235, 225, 0.85);
+}
+#key-badge.found {
+  background: rgba(120, 88, 10, 0.92);
+  border-color: #ffd86b;
+  color: #ffe28a;
+}
+#btn-pause {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 74px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  background: rgba(20, 20, 30, 0.6);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#btn-pause[hidden] { display: none; }
+#restart {
+  margin: 14px 6px 0;
+  padding: 12px 26px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f3e3c8;
+  background: transparent;
+  border: 2px solid rgba(240, 180, 106, 0.7);
+  border-radius: 10px;
+  cursor: pointer;
+}
+#restart[hidden], #overlay-eggs[hidden] { display: none; }
+#overlay-eggs { color: #ffd86b; font-weight: 700; }
+#start { margin-left: 6px; margin-right: 6px; }
+
+#overlay.paused #hint-desktop, #overlay.paused #hint-touch { display: none; }

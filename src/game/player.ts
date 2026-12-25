@@ -14,6 +14,13 @@ export const CROUCH_SPEED = 1.6;
 export const INTERACT_RANGE = 2.3;
 const DOOR_SWING_SECONDS = 0.45;
 
+/** Pick which house hides the single Basement Key. Pass an index for deterministic tests. */
+export function pickKeyHouseIndex(count: number, index?: number, random: () => number = Math.random): number {
+  if (count <= 0) return 0;
+  if (index !== undefined && Number.isFinite(index)) return ((Math.floor(index) % count) + count) % count;
+  return Math.min(count - 1, Math.floor(random() * count));
+}
+
 export interface DoorState {
   door: Door;
   /** 0 = closed, 1 = open. */
@@ -60,6 +67,10 @@ export class Game {
   /** Seconds played this run (frozen on win or caught). */
   elapsed = 0;
   private lockedAtStart = new Map<string, boolean>();
+  /** Neighborhood: the one key item that exists this run. */
+  runKey: ItemSpawn | null = null;
+  /** Neighborhood: house id where the key is hidden this run. */
+  keyHouseId: string | null = null;
   /** Neighborhood: house ids whose basement door has been unlocked (kept across catches). */
   readonly cleared = new Set<string>();
   /** Neighborhood: set when a house is newly cleared; read (and cleared) by the HUD. */
@@ -69,7 +80,7 @@ export class Game {
   /** False while paused or on a menu, so the run timer stops. */
   clockRunning = true;
 
-  constructor(house: HouseConfig) {
+  constructor(house: HouseConfig, keyHouseIndex?: number) {
     this.house = house;
     this.collider = buildCollider(house);
     this.doors = house.doors.map((door) => ({
@@ -80,6 +91,22 @@ export class Game {
     this.pos = { x: house.spawn.x, z: house.spawn.z };
     this.yaw = house.spawn.yaw;
     for (const d of house.doors) this.lockedAtStart.set(d.id, d.locked);
+    if (this.isNeighborhood) this.placeKey(keyHouseIndex);
+  }
+
+  /** Neighborhood: hide the single Basement Key in one house (random unless an index is given). */
+  placeKey(index?: number): void {
+    const keys = (this.house.items ?? []).filter((i) => i.kind === "key");
+    const key = keys[pickKeyHouseIndex(keys.length, index)] ?? null;
+    this.runKey = key;
+    this.keyHouseId = key ? key.id.split(":")[0] : null;
+  }
+
+  /** Items that exist this run (neighborhood: only the one chosen key). */
+  get activeItems(): ItemSpawn[] {
+    const items = this.house.items ?? [];
+    if (!this.isNeighborhood) return items;
+    return items.filter((i) => i.kind !== "key" || i.id === this.runKey?.id);
   }
 
   get hasKey(): boolean {
@@ -88,6 +115,7 @@ export class Game {
 
   /** The key that unlocks a door, if the house has one. */
   private keyFor(doorId: string): ItemSpawn | undefined {
+    if (this.isNeighborhood && this.basementHouse(doorId)) return this.runKey ?? undefined;
     return (this.house.items ?? []).find((i) => i.kind === "key" && i.unlocks === doorId);
   }
 
@@ -146,8 +174,8 @@ export class Game {
     this.lastEggFound = null;
     for (const d of this.doors) d.door.locked = this.lockedAtStart.get(d.door.id) ?? d.door.locked;
     this.lastCleared = null;
-    // Cleared houses stay cleared (saved progress).
-    this.restoreCleared([]);
+    // New run: hide the key in a new random house. Every basement starts locked.
+    if (this.isNeighborhood) this.placeKey();
   }
 
   toggleCrouch(): void {
@@ -232,7 +260,7 @@ export class Game {
       const cz = (c.minZ + c.maxZ) / 2;
       consider({ x: cx, z: cz }, { type: "closet", closet: c, action: "hide" }, INTERACT_RANGE + 0.4);
     }
-    for (const item of this.house.items ?? []) {
+    for (const item of this.activeItems) {
       if (!this.inventory.has(item.id)) consider(item, { type: "item", item }, INTERACT_RANGE);
     }
     for (const egg of this.house.easterEggs ?? []) {
@@ -245,7 +273,7 @@ export class Game {
   promptFor(t: InteractTarget | null): string | null {
     if (!t) return null;
     if (t.type === "closet") return t.action === "exit" ? "Leave Closet" : "Hide in " + t.closet.name;
-    if (t.type === "item") return t.item.kind === "key" ? "Pick up " + (t.item.label ?? "Basement Key") : "Pick up";
+    if (t.type === "item") return t.item.kind === "key" ? (this.isNeighborhood ? "Pick up Basement Key" : "Pick up " + (t.item.label ?? "Basement Key")) : "Pick up";
     if (t.type === "egg") return "Look at " + t.egg.name;
     if (t.door.door.locked) {
       const key = this.keyFor(t.door.door.id);
@@ -267,7 +295,7 @@ export class Game {
     }
     if (t.type === "item") {
       this.inventory.add(t.item.id);
-      return this.showMessage(t.item.kind === "key" ? "Got the " + (t.item.label ?? "Basement Key") + "!" : "Picked up");
+      return this.showMessage(t.item.kind === "key" ? (this.isNeighborhood ? "Key Found!" : "Got the " + (t.item.label ?? "Basement Key") + "!") : "Picked up");
     }
     if (t.type === "egg") {
       this.eggsFound.add(t.egg.id);
@@ -281,13 +309,8 @@ export class Game {
         d.door.locked = false;
         d.target = 1;
         const hid = this.basementHouse(d.door.id);
-        if (this.isNeighborhood && hid) {
-          if (!this.cleared.has(hid)) {
-            this.cleared.add(hid);
-            this.lastCleared = hid;
-          }
-          if (this.cleared.size >= (this.house.lots?.length ?? 1)) this.won = true;
-        } else if (hid) this.won = true;
+        // The single key unlocks any basement, and that wins the run.
+        if (hid) this.won = true;
         return null;
       }
       return this.showMessage(d.door.lockedPrompt ?? d.door.name + " — Locked");

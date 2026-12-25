@@ -59,8 +59,8 @@ const house = neighborhood.world;
 const lots = neighborhood.lots;
 const problems = validateHouse(house);
 if (problems.length) console.warn("House data problems:", problems);
-const game = new Game(house);
-game.restoreCleared(progress.escaped);
+const keyParam = params.get("key");
+const game = new Game(house, keyParam !== null ? Number(keyParam) : undefined);
 for (const e of house.easterEggs ?? []) if (eggSaved(e.id)) game.eggsFound.add(e.id);
 const world = buildWorld(house, game.doors);
 // Every neighbor in the house updates, animates, and chases on its own.
@@ -86,11 +86,11 @@ function eggSaved(id: string): boolean {
 function eggsFoundCount(): number {
   return (house.easterEggs ?? []).filter((e) => eggSaved(e.id) || game.eggsFound.has(e.id)).length;
 }
-function clearedCount(): number {
-  return lots.filter((l) => progress.escaped.includes(l.houseId) || game.cleared.has(l.houseId)).length;
+function eggsLine(): string {
+  return "Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
 }
 function progressLine(): string {
-  return "Houses Cleared: " + clearedCount() + "/" + lots.length + " · Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
+  return "1 of " + lots.length + " houses hides the key · Find it and unlock a basement · " + eggsLine();
 }
 
 // ---------- HUD ----------
@@ -99,16 +99,17 @@ hud.innerHTML =
   '<div id="prompt" hidden></div>' +
   '<div id="hidden-badge" hidden>HIDDEN</div>' +
   '<div id="status-pill" class="safe">SAFE</div>' +
-  '<div id="progress-badge">Cleared 0/3 · 🥚 0/3</div>' +
-  '<div id="key-badge" hidden>🔑 Key</div>' +
+  '<div id="progress-badge">🥚 0/3</div>' +
+  '<div id="key-badge" class="seeking">Find the Key</div>' +
+  '<button id="btn-pause" type="button" aria-label="Pause">⏸</button>' +
   '<div id="toast" hidden></div>' +
   '<div id="vignette"></div>' +
   '<div id="caught" hidden><div class="card"><h1>CAUGHT!</h1><p class="sub">The Neighbor got you.</p>' +
   '<button id="try-again" type="button">Try Again</button></div></div>' +
-  '<div id="won" hidden><div class="card"><h1>NEIGHBORHOOD CLEARED!</h1><p class="sub" id="won-house"></p>' +
+  '<div id="won" hidden><div class="card"><h1>YOU MADE IT!</h1><p class="sub" id="won-house"></p>' +
   '<p id="won-time"></p><p id="won-egg"></p>' +
   '<button id="play-again" type="button">Play Again</button>' +
-  '<button id="keep-exploring" class="secondary" type="button">Keep Exploring</button></div></div>' +
+  '</div></div>' +
   '<div id="slats" hidden></div>' +
   '<div id="title-tag">' + STREET_NAME + "</div>" +
   '<div id="stick" hidden><div id="knob"></div></div>' +
@@ -120,8 +121,9 @@ hud.innerHTML =
   "<h1>NEXT DOOR</h1>" +
   '<p class="sub" id="overlay-sub"></p>' +
   '<p id="overlay-progress"></p>' +
-  '<p>Walk the street, sneak into each house, find its key, and unlock its basement.</p>' +
-  '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to interact · <b>Esc</b> to pause</p>' +
+  '<button id="restart" type="button" hidden>Restart</button>' +
+  '<p id="overlay-eggs" hidden></p>' +
+  '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to interact · <b>Esc</b> or <b>P</b> to pause</p>' +
   '<p id="hint-touch">Left thumb to walk · drag on the right side to look · <b>Crouch</b> and <b>Interact</b> buttons</p>' +
   '<button id="start" type="button">' + (isTouch ? "Tap to start" : "Click to start") + "</button>" +
   "</div></div>";
@@ -144,6 +146,10 @@ const keyBadge = document.getElementById("key-badge")!;
 const progressBadge = document.getElementById("progress-badge")!;
 const titleTag = document.getElementById("title-tag")!;
 const overlayProgress = document.getElementById("overlay-progress")!;
+const overlayEggs = document.getElementById("overlay-eggs")!;
+const restartBtn = document.getElementById("restart") as HTMLButtonElement;
+const pauseBtn = document.getElementById("btn-pause") as HTMLButtonElement;
+let started = false;
 const toastEl = document.getElementById("toast")!;
 const tryAgainBtn = document.getElementById("try-again") as HTMLButtonElement;
 const playAgainBtn = document.getElementById("play-again") as HTMLButtonElement;
@@ -154,7 +160,13 @@ let choosingHouse = false;
 
 function setOverlayMode(paused: boolean) {
   overlaySub.textContent = paused ? "Paused · " + STREET_NAME : STREET_NAME;
-  overlayProgress.textContent = progressLine();
+  overlayProgress.textContent = paused
+    ? (isTouch ? "Left thumb to walk · drag right to look · Crouch and Interact buttons" : "WASD to walk · mouse to look · C to crouch · E to interact · Esc or P to pause")
+    : progressLine();
+  overlayEggs.textContent = "🥚 " + eggsLine();
+  overlayEggs.hidden = !paused;
+  overlay.classList.toggle("paused", paused);
+  restartBtn.hidden = !paused;
   startBtn.textContent = paused ? "Resume" : isTouch ? "Tap to start" : "Click to explore";
 }
 
@@ -173,6 +185,11 @@ function tryAgain() {
   resetRun();
   start();
 }
+function restartRun() {
+  resetRun();
+  start();
+}
+onTap(restartBtn, restartRun);
 function onTap(btn: HTMLElement, fn: () => void) {
   btn.addEventListener("click", fn);
   btn.addEventListener("touchend", (e) => {
@@ -187,8 +204,10 @@ const interactBtn = document.getElementById("btn-interact") as HTMLButtonElement
 hud.classList.toggle("touch", isTouch);
 
 function pause() {
-  if (caughtShown || wonShown) return;
+  if (caughtShown || wonShown || !playing) return;
   playing = false;
+  pauseBtn.hidden = true;
+  if (document.pointerLockElement) document.exitPointerLock?.();
   keys.clear();
   choosingHouse = false;
   setOverlayMode(true);
@@ -200,6 +219,8 @@ function pause() {
 function start() {
   overlay.hidden = true;
   playing = true;
+  started = true;
+  pauseBtn.hidden = false;
   choosingHouse = false;
   touchButtons.hidden = !isTouch;
   if (!isTouch) canvas.requestPointerLock?.();
@@ -207,7 +228,16 @@ function start() {
 
 startBtn.addEventListener("click", start);
 overlay.addEventListener("click", (e) => {
-  if (isTouch && e.target === overlay) start();
+  if (isTouch && e.target === overlay && !started) start();
+});
+pauseBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  pause();
+});
+pauseBtn.addEventListener("touchend", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  pause();
 });
 document.addEventListener("pointerlockchange", () => {
   if (!isTouch && document.pointerLockElement !== canvas && playing && !caughtShown && !wonShown) pause();
@@ -227,7 +257,7 @@ window.addEventListener("keydown", (e) => {
     game.toggleCrouch();
   }
   if (e.code === "KeyE") game.interact();
-  if (e.code === "Escape" && isTouch) pause();
+  if (e.code === "KeyP" || (e.code === "Escape" && isTouch)) pause();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
 window.addEventListener("blur", () => keys.clear());
@@ -350,21 +380,15 @@ function formatTime(sec: number): string {
 function showWin() {
   wonShown = true;
   playing = false;
-  document.getElementById("won-house")!.textContent = "Every basement on " + STREET_NAME + " is unlocked";
+  const keyLot = lots.find((l) => l.houseId === game.keyHouseId);
+  document.getElementById("won-house")!.textContent = "The Basement Key was hidden in " + (keyLot?.address ?? "a house");
   document.getElementById("won-time")!.textContent = "Time: " + formatTime(game.elapsed);
   document.getElementById("won-egg")!.textContent = "🥚 Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
   wonEl.hidden = false;
   releasePointer();
 }
 
-function keepExploring() {
-  if (!wonShown) return;
-  wonShown = false;
-  wonEl.hidden = true;
-  game.won = false;
-  start();
-}
-onTap(document.getElementById("keep-exploring") as HTMLButtonElement, keepExploring);
+pauseBtn.hidden = true;
 
 // ---------- Loop ----------
 let last = performance.now();
@@ -408,14 +432,6 @@ function frame(now: number) {
   bobAmount += ((walking ? 1 : 0) - bobAmount) * Math.min(1, dt * 8);
   if (walking) bobPhase += dt * (game.crouching ? 6 : 9);
 
-  if (game.lastCleared) {
-    const hid = game.lastCleared;
-    game.lastCleared = null;
-    if (!progress.escaped.includes(hid)) progress.escaped.push(hid);
-    saveProgress();
-    const lot = lots.find((l) => l.houseId === hid);
-    if (!game.won) showToast((lot?.address ?? "House") + " Cleared! (" + clearedCount() + "/" + lots.length + ")");
-  }
   if (game.lastEggFound) {
     const egg = game.lastEggFound;
     game.lastEggFound = null;
@@ -459,11 +475,10 @@ function frame(now: number) {
   slats.hidden = !hidden;
   crouchBtn.classList.toggle("on", game.crouching);
   crouchBtn.textContent = game.crouching ? "Stand" : "Crouch";
-  const carried = (house.items ?? []).filter((i) => i.kind === "key" && game.inventory.has(i.id));
-  keyBadge.hidden = carried.length === 0;
-  const keyText = carried.map((i) => "🔑 " + (i.label ?? "Key")).join(" · ");
+  const keyText = game.hasKey ? "🔑 Key Found!" : "Find the Key";
   if (keyBadge.textContent !== keyText) keyBadge.textContent = keyText;
-  const prog = "Cleared " + clearedCount() + "/" + lots.length + " · 🥚 " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
+  keyBadge.className = game.hasKey ? "found" : "seeking";
+  const prog = "🥚 " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
   if (progressBadge.textContent !== prog) progressBadge.textContent = prog;
   const zone = zoneAt(lots, game.pos)?.address ?? STREET_NAME;
   if (titleTag.textContent !== zone) titleTag.textContent = zone;
@@ -497,6 +512,7 @@ function frame(now: number) {
 
   hiddenProps.clear();
   for (const id of game.inventory) hiddenProps.add(id);
+  for (const item of house.items ?? []) if (item.kind === "key" && !game.activeItems.includes(item)) hiddenProps.add(item.id);
   for (const id of game.eggsFound) hiddenProps.add(id);
   world.update(game.doors, now / 1000, hiddenProps);
   renderer.render(world.scene, camera);
@@ -522,6 +538,7 @@ if (params.get("px") && params.get("pz")) {
     house: house.id,
     zone: titleTag.textContent,
     cleared: [...game.cleared],
+    keyHouse: game.keyHouseId,
     keys: [...game.inventory],
     x: game.pos.x,
     z: game.pos.z,
