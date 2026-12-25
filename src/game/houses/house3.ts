@@ -242,6 +242,22 @@ export const house3: HouseConfig = {
     // Basement Key on the dining table.
     { id: "basement-key", kind: "key", x: -7.3, z: 0.2, y: 0.78, unlocks: "basement" },
   ],
+  // Cartoon portrait on the grand hall's back wall, straight ahead of the front
+  // door, just right of the Back Study door (wall face at z = -3.9).
+  wallFrames: [
+    {
+      id: "portrait-hall",
+      x: 1.6,
+      y: 1.65,
+      z: -3.895,
+      rotY: 0,
+      width: 0.75,
+      height: 1.0,
+      imageUrl: "./art/portrait-frame-3.jpg",
+      frameColor: 0x5a3418,
+    },
+  ],
+
   easterEggs: [
     // Framed nod to Gravewatch, hanging in the library.
     { id: "gravewatch-photo", kind: "photo", name: "Gravewatch Photo", x: -7.4, z: -10.3, y: 1.55 },
