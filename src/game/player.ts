@@ -12,6 +12,11 @@ export const EYE_CROUCH = 1.0;
 export const WALK_SPEED = 3.2;
 export const CROUCH_SPEED = 1.6;
 export const INTERACT_RANGE = 2.3;
+/** Lives at the start of every new game. */
+export const START_LIVES = 3;
+
+/** Sound-effect events produced by interactions (played by the audio engine). */
+export type SfxEvent = "door-open" | "door-close" | "cabinet-open" | "cabinet-close" | "closet" | "key" | "egg" | "unlock";
 const DOOR_SWING_SECONDS = 0.45;
 
 /** Pick which house hides the single Basement Key. Pass an index for deterministic tests. */
@@ -113,6 +118,12 @@ export class Game {
   lastEggFound: EasterEgg | null = null;
   /** False while paused or on a menu, so the run timer stops. */
   clockRunning = true;
+  /** Lives left this game (3 at the start; each catch costs one). */
+  lives = START_LIVES;
+  /** True after the last life is lost. */
+  gameOver = false;
+  /** Sound events waiting to be played; drained by the main loop. */
+  readonly sfx: SfxEvent[] = [];
 
   constructor(house: HouseConfig, keyHouseIndex?: number, opts: { lastKeyHouseId?: string | null; spotKind?: string; rng?: () => number } = {}) {
     this.house = house;
@@ -253,8 +264,50 @@ export class Game {
     return !!this.house.lots;
   }
 
-  /** Back to the start: position, doors, crouch, and hiding (used by Try Again). */
+  /**
+   * A neighbor caught the player: lose one life. With lives left the player can
+   * Continue (see continueAfterCatch); at 0 lives it's Game Over.
+   * Returns the lives remaining.
+   */
+  loseLife(): number {
+    if (this.gameOver) return 0;
+    this.lives = Math.max(0, this.lives - 1);
+    if (this.lives === 0) this.gameOver = true;
+    return this.lives;
+  }
+
+  /**
+   * Continue after a catch with lives remaining: back to Maple Street, but the
+   * Basement Key stays in the exact same house and hiding spot. If the player
+   * was carrying it, it goes back to that hiding spot. Doors, cabinets, and
+   * Easter eggs stay as they were.
+   */
+  continueAfterCatch(): void {
+    this.pos = { x: this.house.spawn.x, z: this.house.spawn.z };
+    this.yaw = this.house.spawn.yaw;
+    this.crouching = false;
+    this.eyeHeight = EYE_STAND;
+    this.hiddenIn = null;
+    this.caught = false;
+    this.message = null;
+    this.messageTimer = 0;
+    // Put the key back in its hiding spot (same house, same spot).
+    if (this.runKey) this.inventory.delete(this.runKey.id);
+    if (this.keySpot && this.runKey) {
+      this.runKey.x = this.keySpot.x;
+      this.runKey.z = this.keySpot.z;
+    }
+    if (!this.isNeighborhood) this.inventory.clear();
+  }
+
+  /**
+   * Back to the start: position, doors, crouch, and hiding.
+   * A brand new game: 3 lives, and the key moves to a different house.
+   */
   reset(): void {
+    this.lives = START_LIVES;
+    this.gameOver = false;
+    this.sfx.length = 0;
     for (const d of this.doors) {
       d.open = d.door.startsOpen ? 1 : 0;
       d.target = d.door.startsOpen ? 1 : 0;
@@ -411,19 +464,23 @@ export class Game {
     if (!t) return null;
     if (this.won) return null;
     if (t.type === "closet") {
+      this.sfx.push("closet");
       if (t.action === "exit") this.exitCloset();
       else this.hideIn(t.closet);
       return null;
     }
     if (t.type === "item") {
       this.inventory.add(t.item.id);
+      if (t.item.kind === "key") this.sfx.push("key");
       return this.showMessage(t.item.kind === "key" ? (this.isNeighborhood ? "Key Found!" : "Got the " + (t.item.label ?? "Basement Key") + "!") : "Picked up");
     }
     if (t.type === "cabinet") {
       t.cabinet.target = t.cabinet.target === 1 ? 0 : 1;
+      this.sfx.push(t.cabinet.target === 1 ? "cabinet-open" : "cabinet-close");
       return null;
     }
     if (t.type === "egg") {
+      if (!this.eggsFound.has(t.egg.id)) this.sfx.push("egg");
       this.eggsFound.add(t.egg.id);
       this.lastEggFound = t.egg;
       return null;
@@ -437,11 +494,13 @@ export class Game {
         const hid = this.basementHouse(d.door.id);
         // The single key unlocks any basement, and that wins the run.
         if (hid) this.won = true;
+        this.sfx.push("unlock");
         return null;
       }
       return this.showMessage(d.door.lockedPrompt ?? d.door.name + " — Locked");
     }
     d.target = d.target === 1 ? 0 : 1;
+    this.sfx.push(d.target === 1 ? "door-open" : "door-close");
     return null;
   }
 

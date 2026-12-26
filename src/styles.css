@@ -495,3 +495,54 @@ body {
 }
 #sound-toggle[hidden] { display: none; }
 #sound-toggle[aria-pressed="false"] { color: rgba(243, 227, 200, 0.6); border-color: rgba(240, 180, 106, 0.35); }
+
+/* Lives + flashlight (Part 1) */
+#lives-badge {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 32px);
+  left: calc(env(safe-area-inset-left, 0px) + 12px);
+  display: flex;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-size: 20px;
+  line-height: 1.2;
+}
+#lives-badge .heart, #caught-hearts .heart {
+  color: #ff4d5e;
+  text-shadow: 0 0 8px rgba(255, 60, 80, 0.55), 0 1px 2px #000;
+}
+#lives-badge .heart.lost, #caught-hearts .heart.lost {
+  color: rgba(255, 255, 255, 0.22);
+  text-shadow: none;
+}
+#caught-hearts { font-size: 34px; letter-spacing: 6px; margin: 4px 0 2px; }
+#caught-lives { font-weight: 700; color: #ffd0c8; font-size: 18px; }
+#caught-note { opacity: 0.75; font-size: 14px; }
+#caught-note[hidden] { display: none; }
+#caught.gameover { background: rgba(10, 0, 0, 0.82); }
+#caught.gameover h1 { color: #ff3b30; letter-spacing: 6px; }
+#btn-flash {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 128px);
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 226, 150, 0.85);
+  background: rgba(120, 90, 20, 0.7);
+  font-size: 20px;
+  line-height: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  box-shadow: 0 0 12px rgba(255, 210, 120, 0.45);
+}
+#btn-flash.off {
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(20, 20, 30, 0.6);
+  box-shadow: none;
+  filter: grayscale(1) brightness(0.7);
+}
+#btn-flash[hidden] { display: none; }
