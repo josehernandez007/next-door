@@ -480,3 +480,18 @@ body {
 #start { margin-left: 6px; margin-right: 6px; }
 
 #overlay.paused #hint-desktop, #overlay.paused #hint-touch { display: none; }
+
+#sound-toggle {
+  margin: 14px 6px 0;
+  padding: 12px 22px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #f3e3c8;
+  background: transparent;
+  border: 2px solid rgba(240, 180, 106, 0.7);
+  border-radius: 10px;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#sound-toggle[hidden] { display: none; }
+#sound-toggle[aria-pressed="false"] { color: rgba(243, 227, 200, 0.6); border-color: rgba(240, 180, 106, 0.35); }

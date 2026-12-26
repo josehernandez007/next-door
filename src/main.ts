@@ -7,6 +7,7 @@ import { validateHouse } from "./game/houses/validate";
 import { Game } from "./game/player";
 import { NeighborAI } from "./game/neighbors/neighborAi";
 import { buildNeighbor } from "./game/neighbors/neighborMesh";
+import { ChaseAudio } from "./audio";
 
 const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const hud = document.getElementById("hud") as HTMLDivElement;
@@ -147,6 +148,7 @@ hud.innerHTML =
   '<p class="sub" id="overlay-sub"></p>' +
   '<p id="overlay-progress"></p>' +
   '<button id="restart" type="button" hidden>Restart</button>' +
+  '<button id="sound-toggle" type="button" hidden>Sound: On</button>' +
   '<p id="overlay-eggs" hidden></p>' +
   '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to interact · <b>Esc</b> or <b>P</b> to pause</p>' +
   '<p id="hint-touch">Left thumb to walk · drag on the right side to look · <b>Crouch</b> and <b>Interact</b> buttons</p>' +
@@ -174,6 +176,23 @@ const overlayProgress = document.getElementById("overlay-progress")!;
 const overlayEggs = document.getElementById("overlay-eggs")!;
 const restartBtn = document.getElementById("restart") as HTMLButtonElement;
 const pauseBtn = document.getElementById("btn-pause") as HTMLButtonElement;
+const soundBtn = document.getElementById("sound-toggle") as HTMLButtonElement;
+const chaseAudio = new ChaseAudio();
+chaseAudio.installUnlock();
+function refreshSoundButton() {
+  soundBtn.textContent = chaseAudio.isMuted() ? "Sound: Off" : "Sound: On";
+  soundBtn.setAttribute("aria-pressed", chaseAudio.isMuted() ? "false" : "true");
+}
+refreshSoundButton();
+let lastSoundToggle = 0;
+function toggleSound() {
+  const now = performance.now();
+  if (now - lastSoundToggle < 350) return;
+  lastSoundToggle = now;
+  chaseAudio.toggleMuted();
+  refreshSoundButton();
+}
+onTap(soundBtn, toggleSound);
 let started = false;
 const toastEl = document.getElementById("toast")!;
 const tryAgainBtn = document.getElementById("try-again") as HTMLButtonElement;
@@ -192,6 +211,7 @@ function setOverlayMode(paused: boolean) {
   overlayEggs.hidden = !paused;
   overlay.classList.toggle("paused", paused);
   restartBtn.hidden = !paused;
+  soundBtn.hidden = !paused;
   startBtn.textContent = paused ? "Resume" : isTouch ? "Tap to start" : "Click to explore";
 }
 
@@ -417,6 +437,19 @@ function showWin() {
 
 pauseBtn.hidden = true;
 
+function updateChaseAudio(closestChase: number | null) {
+  chaseAudio.update({
+    neighborStates: neighbors.map((n) => n.ai.state),
+    closestChaseDistance: closestChase,
+    paused: !playing && !caughtShown && !wonShown,
+    caught: game.caught || caughtShown,
+    won: game.won || wonShown,
+    hidden: document.hidden,
+  });
+}
+// Background tabs stop animation frames, so silence the music right away.
+document.addEventListener("visibilitychange", () => updateChaseAudio(null));
+
 // ---------- Loop ----------
 let last = performance.now();
 let lastPrompt = "";
@@ -537,6 +570,15 @@ function frame(now: number) {
   }
   for (const n of neighbors) n.view.update(n.ai, dt, now / 1000);
 
+  // Scary chase music: sting when spotted, heartbeat + dissonant strings while chased.
+  let closestChase: number | null = null;
+  for (const n of neighbors) {
+    if (n.ai.state !== "chase") continue;
+    const d = Math.hypot(n.ai.pos.x - game.pos.x, n.ai.pos.z - game.pos.z);
+    if (closestChase === null || d < closestChase) closestChase = d;
+  }
+  updateChaseAudio(closestChase);
+
   hiddenProps.clear();
   for (const id of game.inventory) hiddenProps.add(id);
   for (const item of house.items ?? []) if (item.kind === "key" && !game.activeItems.includes(item)) hiddenProps.add(item.id);
@@ -596,6 +638,7 @@ if (params.get("px") && params.get("pz")) {
     hasKey: game.hasKey,
     eggs: [...game.eggsFound],
     elapsed: game.elapsed,
+    audio: chaseAudio.snapshot(),
     neighbors: neighbors.map((n) => ({ id: n.config.id, x: n.ai.pos.x, z: n.ai.pos.z, yaw: n.ai.yaw, state: n.ai.state, sees: n.ai.seesPlayer })),
     neighbor: neighbors[0]
       ? { x: neighbors[0].ai.pos.x, z: neighbors[0].ai.pos.z, yaw: neighbors[0].ai.yaw, state: neighbors[0].ai.state, sees: neighbors[0].ai.seesPlayer }
