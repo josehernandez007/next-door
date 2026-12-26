@@ -29,7 +29,7 @@ export const house6Host: NeighborConfig = {
     { x: -2.0, z: -5.2 }, // scullery -> vault study
     { x: 3.0, z: -5.2 }, // vault study
     { x: 5.8, z: -2.0 }, // vault study -> conservatory
-    { x: 5.8, z: 1.5 }, // conservatory
+    { x: 4.0, z: 3.2 }, // conservatory (clear of the table, chair, and swung-open door)
     { x: 0.0, z: 3.8 }, // foyer front
     { x: 0.0, z: 6.0 }, // porch
     { x: -0.5, z: 3.2 }, // back inside
@@ -241,6 +241,26 @@ export const house6: HouseConfig = {
     { id: "tree-e", kind: "tree", minX: 10.0, maxX: 11.0, minZ: 11.5, maxZ: 12.5, color: 0x3a2a1c },
     { id: "bush-1", kind: "bush", minX: -6.0, maxX: -4.8, minZ: 5.6, maxZ: 6.6, color: 0x243a22 },
     { id: "mailbox", kind: "box", minX: 2.2, maxX: 2.6, minZ: 15.8, maxZ: 16.2, color: 0x3e3230 },
+    // Spooky decor: more lived-in furniture
+    { id: "rug-foyer", kind: "rug", minX: -2.4, maxX: 0.8, minZ: 0.2, maxZ: 3.6, color: 0x4a1e2a, solid: false },
+    { id: "clock-foyer", kind: "clock", minX: -2.9, maxX: -2.35, minZ: -1.9, maxZ: -1.3, color: 0x2e1d12 },
+    { id: "armchair-drawing", kind: "armchair", minX: -9.3, maxX: -8.4, minZ: 3.9, maxZ: 4.8, color: 0x4a2a3a },
+    { id: "draw-table", kind: "table", minX: -6.25, maxX: -5.05, minZ: 2.45, maxZ: 3.45, color: 0x5a3a22 },
+    { id: "rug-drawing", kind: "rug", minX: -7.4, maxX: -4.4, minZ: -0.2, maxZ: 2.4, color: 0x3a2230, solid: false },
+    { id: "floorlamp-drawing", kind: "floorlamp", minX: -3.8, maxX: -3.4, minZ: 4.3, maxZ: 4.7, color: 0x3a2c20 },
+    { id: "rug-conservatory", kind: "rug", minX: 4.2, maxX: 7.6, minZ: -1.6, maxZ: 0.0, color: 0x2a3a2a, solid: false },
+    { id: "plant-conservatory", kind: "bush", minX: 8.7, maxX: 9.3, minZ: -1.8, maxZ: -1.2, color: 0x2f4a2a },
+    { id: "armchair-conservatory", kind: "armchair", minX: 8.4, maxX: 9.3, minZ: 2.2, maxZ: 3.1, color: 0x3a4a3a },
+    { id: "scull-table", kind: "table", minX: -8.8, maxX: -7.4, minZ: -6.4, maxZ: -5.2, color: 0x6a5a4a },
+    { id: "nightstand-vault", kind: "nightstand", minX: 5.95, maxX: 6.45, minZ: -8.6, maxZ: -8.1, color: 0x4a3020 },
+    { id: "clock-vault", kind: "clock", minX: -1.8, maxX: -1.25, minZ: -8.9, maxZ: -8.3, color: 0x2e1d12 },
+    { id: "up-nightstand", kind: "nightstand", minX: -6.65, maxX: -6.15, minZ: -8.4, maxZ: -7.9, color: 0x4a3020, level: 1 },
+    { id: "up-armchair-suite", kind: "armchair", minX: -9.3, maxX: -8.4, minZ: -3.6, maxZ: -2.7, color: 0x4a2a3a, level: 1 },
+    { id: "up-rug-suite", kind: "rug", minX: -7.6, maxX: -4.6, minZ: -4.0, maxZ: -0.6, color: 0x3a2230, solid: false, level: 1 },
+    { id: "up-clock-gallery", kind: "clock", minX: -2.9, maxX: -2.35, minZ: -8.9, maxZ: -8.3, color: 0x2e1d12, level: 1 },
+    { id: "up-floorlamp-gallery", kind: "floorlamp", minX: 2.3, maxX: 2.7, minZ: 4.3, maxZ: 4.7, color: 0x3a2c20, level: 1 },
+    { id: "up-armchair-trophy", kind: "armchair", minX: 8.4, maxX: 9.3, minZ: 1.6, maxZ: 2.5, color: 0x3a3a4a, level: 1 },
+    { id: "up-rug-trophy", kind: "rug", minX: 4.6, maxX: 8.0, minZ: -4.6, maxZ: -2.2, color: 0x2a2a3a, solid: false, level: 1 },
   ],
 
   lamps: [

@@ -94,7 +94,13 @@ export type FurnitureKind =
   | "shelf"
   | "box"
   | "tree"
-  | "bush";
+  | "bush"
+  | "rug"
+  | "armchair"
+  | "nightstand"
+  | "clock"
+  | "floorlamp"
+  | "island";
 
 /** Furniture or yard object. Blocks the player unless `solid` is false. */
 export interface Furniture extends Rect {

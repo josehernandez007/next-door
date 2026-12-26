@@ -4,6 +4,8 @@ import {
   moveWithCollision,
   pushOutOfObb,
   pushOutOfRect,
+  segmentHitsObb,
+  segmentHitsRect,
   type Collider,
   type Obb,
 } from "../collision";
@@ -32,49 +34,6 @@ interface Grid {
   minX: number;
   minZ: number;
   blocked: Uint8Array;
-}
-
-function segmentHitsRect(a: Vec2, b: Vec2, r: Rect): boolean {
-  // Liang–Barsky clipping.
-  let t0 = 0;
-  let t1 = 1;
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
-  const checks: [number, number][] = [
-    [-dx, a.x - r.minX],
-    [dx, r.maxX - a.x],
-    [-dz, a.z - r.minZ],
-    [dz, r.maxZ - a.z],
-  ];
-  for (const [p, q] of checks) {
-    if (Math.abs(p) < 1e-12) {
-      if (q < 0) return false;
-    } else {
-      const t = q / p;
-      if (p < 0) {
-        if (t > t1) return false;
-        if (t > t0) t0 = t;
-      } else {
-        if (t < t0) return false;
-        if (t < t1) t1 = t;
-      }
-    }
-  }
-  return true;
-}
-
-function segmentHitsObb(a: Vec2, b: Vec2, o: Obb): boolean {
-  const toLocal = (p: Vec2) => {
-    const rx = p.x - o.cx;
-    const rz = p.z - o.cz;
-    return { x: rx * o.dx + rz * o.dz, z: -rx * o.dz + rz * o.dx };
-  };
-  return segmentHitsRect(toLocal(a), toLocal(b), {
-    minX: -o.halfLen,
-    maxX: o.halfLen,
-    minZ: -o.halfThick,
-    maxZ: o.halfThick,
-  });
 }
 
 function angleDiff(a: number, b: number): number {
@@ -114,11 +73,23 @@ export class NeighborAI {
   private lostTimer = 0;
   private searchTimer = 0;
   private searchArrived = false;
+  private searchTotal = 0;
   private searchLookBase = 0;
   private grid: Grid;
   private path: Vec2[] = [];
   private pathGoal: Vec2 | null = null;
   private repathTimer = 0;
+  /** Seconds spent trying to walk without making progress. */
+  private stuckTimer = 0;
+  private stuckAnchor: Vec2 | null = null;
+  /** Seconds left of a sidestep maneuver to get around an obstacle. */
+  private sidestepTimer = 0;
+  private sidestepDir = 1;
+  /** How many times in a row we've been stuck on the current goal. */
+  private stuckCount = 0;
+  private stuckGoalDist = Infinity;
+  private stuckPathDist = Infinity;
+  private stuckGoalRef: Vec2 | null = null;
 
   constructor(config: NeighborConfig, house: HouseConfig, collider: Collider, doors: DoorState[]) {
     this.config = config;
@@ -149,6 +120,11 @@ export class NeighborAI {
     this.searchArrived = false;
     this.path = [];
     this.pathGoal = null;
+    this.stuckTimer = 0;
+    this.stuckAnchor = null;
+    this.sidestepTimer = 0;
+    this.stuckCount = 0;
+    this.stuckGoalDist = Infinity;
   }
 
   private doorObbs(): Obb[] {
@@ -246,6 +222,8 @@ export class NeighborAI {
     this.state = "search";
     this.searchTimer = 0;
     this.searchArrived = false;
+    this.searchTotal = 0;
+    this.stuckCount = 0;
     this.pathGoal = null;
     if (!this.lastSeenPos) this.lastSeenPos = { ...this.pos };
   }
@@ -265,11 +243,25 @@ export class NeighborAI {
     if (arrived) {
       this.waypoint = (this.waypoint + 1) % wps.length;
       this.pauseTimer = this.config.waypointPauseSec ?? 0.8;
+      this.stuckCount = 0;
+    } else if (this.stuckCount >= 3) {
+      // Couldn't reach this waypoint after several recovery attempts: move on.
+      this.waypoint = (this.waypoint + 1) % wps.length;
+      this.stuckCount = 0;
+      this.path = [];
+      this.pathGoal = null;
     }
   }
 
   private search(dt: number): void {
     const goal = this.lastSeenPos!;
+    this.searchTotal += dt;
+    // Never search forever: if he can't reach the spot (blocked by a door panel,
+    // furniture, or a corner), give up and go back to patrolling.
+    if (this.searchTotal >= this.config.searchDurationSec + 6 || (this.stuckCount >= 4 && !this.searchArrived)) {
+      this.endSearch();
+      return;
+    }
     if (!this.searchArrived) {
       const arrived = this.goTo(goal, this.config.patrolSpeed * 1.2, dt);
       if (arrived || Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z) < ARRIVE + 0.2) {
@@ -283,9 +275,16 @@ export class NeighborAI {
     const want = this.searchLookBase + Math.sin(this.searchTimer * 2.2) * 1.3;
     this.yaw += angleDiff(this.yaw, want) * Math.min(1, dt * 5);
     this.settleWalk(dt, false);
-    if (this.searchTimer >= this.config.searchDurationSec) {
+    if (this.searchTimer >= this.config.searchDurationSec) this.endSearch();
+  }
+
+  private endSearch(): void {
+    {
       this.state = "patrol";
       this.pathGoal = null;
+      this.path = [];
+      this.stuckCount = 0;
+      this.sidestepTimer = 0;
       // Resume at the closest waypoint.
       let best = 0;
       let bestD = Infinity;
@@ -328,7 +327,18 @@ export class NeighborAI {
     while (this.path.length > 1 && Math.hypot(this.path[0].x - this.pos.x, this.path[0].z - this.pos.z) < 0.3) {
       this.path.shift();
     }
-    const next = this.path[0] ?? goal;
+    let next = this.path[0] ?? goal;
+    if (this.sidestepTimer > 0) {
+      // Slide sideways (perpendicular to the path) to get around whatever blocks us.
+      this.sidestepTimer -= dt;
+      const ddx = next.x - this.pos.x;
+      const ddz = next.z - this.pos.z;
+      const dl = Math.hypot(ddx, ddz) || 1;
+      next = {
+        x: this.pos.x + (-ddz / dl) * this.sidestepDir * 1.0 + (ddx / dl) * 0.35,
+        z: this.pos.z + (ddx / dl) * this.sidestepDir * 1.0 + (ddz / dl) * 0.35,
+      };
+    }
     const dx = next.x - this.pos.x;
     const dz = next.z - this.pos.z;
     const d = Math.hypot(dx, dz);
@@ -341,6 +351,7 @@ export class NeighborAI {
     const before = { ...this.pos };
     this.pos = moveWithCollision(this.pos, (dx / d) * step, (dz / d) * step, this.collider, this.doorObbs(), NEIGHBOR_RADIUS);
     const moved = Math.hypot(this.pos.x - before.x, this.pos.z - before.z);
+    this.trackStuck(dt, goal);
     this.settleWalk(dt, moved > 0.0005);
     this.walkPhase += moved * 5.5;
     const mx = this.pos.x - before.x;
@@ -348,6 +359,47 @@ export class NeighborAI {
     if (moved > 0.0005) this.yaw += angleDiff(this.yaw, yawToward(mx, mz)) * Math.min(1, dt * TURN_RATE);
     else this.faceToward(next, dt);
     return false;
+  }
+
+  /** Detect being stuck against a door panel / corner and recover (sidestep + repath). */
+  private trackStuck(dt: number, goal: Vec2): void {
+    if (this.stuckGoalRef && Math.hypot(goal.x - this.stuckGoalRef.x, goal.z - this.stuckGoalRef.z) > 0.6) {
+      this.stuckGoalDist = Infinity;
+      this.stuckCount = 0;
+    }
+    this.stuckGoalRef = { ...goal };
+    if (!this.stuckAnchor) {
+      this.stuckAnchor = { ...this.pos };
+      this.stuckTimer = 0;
+      return;
+    }
+    this.stuckTimer += dt;
+    if (this.stuckTimer < 0.7) return;
+    const progress = Math.hypot(this.pos.x - this.stuckAnchor.x, this.pos.z - this.stuckAnchor.z);
+    this.stuckAnchor = { ...this.pos };
+    this.stuckTimer = 0;
+    // Progress toward the next path point counts too: a valid detour can move
+    // away from the final goal for a while (around a table or through a doorway).
+    const goalD = Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z);
+    const next = this.path[0] ?? goal;
+    const pathD = Math.hypot(next.x - this.pos.x, next.z - this.pos.z);
+    const closerToGoal = goalD < this.stuckGoalDist - 0.25;
+    const closerToPath = this.stuckPathDist !== Infinity && pathD < this.stuckPathDist - 0.2;
+    const followingPath = progress > 0.35 && pathD < this.stuckPathDist - 0.08;
+    this.stuckPathDist = pathD;
+    if (closerToGoal || closerToPath || followingPath) {
+      if (closerToGoal) this.stuckGoalDist = goalD;
+      if (this.sidestepTimer <= 0) this.stuckCount = 0;
+      return;
+    }
+    // Stuck: try a sidestep to alternating sides and force a fresh path.
+    this.stuckCount++;
+    this.sidestepDir = this.stuckCount % 2 === 1 ? 1 : -1;
+    this.sidestepTimer = 0.55;
+    this.path = [];
+    this.pathGoal = null;
+    this.repathTimer = 0;
+    void goal;
   }
 
   /** Open closed, unlocked doors he is walking up to. */
@@ -387,7 +439,13 @@ export class NeighborAI {
       }
     }
     // Locked doors always block; unlocked doors are treated as open for planning.
-    const locked = this.doors.filter((d) => d.door.locked).map((d) => doorObb(d.door, 0));
+    // An open door's panel swings out beside the doorway, so block where that
+    // panel stands (otherwise paths cut straight through the swung-open door and
+    // the neighbor gets stuck against it).
+    const locked = [
+      ...this.doors.filter((d) => d.door.locked).map((d) => doorObb(d.door, 0)),
+      ...this.doors.filter((d) => !d.door.locked).map((d) => doorObb(d.door, 1)),
+    ];
     for (const o of locked) {
       const reach = o.halfLen + o.halfThick + pad;
       const i0 = Math.max(0, Math.floor((o.cx - reach - b.minX) / CELL));
@@ -431,8 +489,18 @@ export class NeighborAI {
     return [i, j];
   }
 
+  /** Door panels that block walking right now (locked closed doors + swung-open panels). */
+  private blockingDoorPanels(): Obb[] {
+    const out: Obb[] = [];
+    for (const d of this.doors) {
+      if (d.door.locked) out.push(doorObb(d.door, 0));
+      else if (d.open > 0.5) out.push(doorObb(d.door, d.open));
+    }
+    return out;
+  }
+
   private clearLine(a: Vec2, b: Vec2): boolean {
-    const locked = this.doors.filter((d) => d.door.locked).map((d) => doorObb(d.door, 0));
+    const locked = this.blockingDoorPanels();
     const len = Math.hypot(b.x - a.x, b.z - a.z);
     const steps = Math.max(1, Math.ceil(len / 0.15));
     for (let s = 0; s <= steps; s++) {
