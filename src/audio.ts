@@ -25,6 +25,20 @@ export interface ChaseAudioInput {
   hidden?: boolean;
 }
 
+export type SfxName =
+  | "footstep"
+  | "door-open"
+  | "door-close"
+  | "cabinet-open"
+  | "cabinet-close"
+  | "closet"
+  | "flashlight"
+  | "key"
+  | "egg"
+  | "unlock"
+  | "life-lost"
+  | "game-over";
+
 export interface ChaseAudioSnapshot {
   mode: ChaseMode;
   /** True while the chase loop scheduler is running. */
@@ -37,6 +51,8 @@ export interface ChaseAudioSnapshot {
   stings: number;
   caughtStings: number;
   contextState: string | null;
+  /** How many of each sound effect were played (not counting muted/unavailable). */
+  sfx: Record<string, number>;
 }
 
 export const SOUND_KEY = "next-door-sound";
@@ -138,6 +154,10 @@ export class ChaseAudio {
   private muted: boolean;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private unlockInstalled = false;
+  private sfxBus: GainNode | null = null;
+  private noiseBuf: AudioBuffer | null = null;
+  private sfxCounts: Record<string, number> = {};
+  private stepSide = 0;
   private readonly factory: () => AudioContext | null;
   private readonly storage: StorageLike | null;
 
@@ -220,6 +240,10 @@ export class ChaseAudio {
       this.master = master;
       this.loopBus = loopBus;
       this.stingBus = stingBus;
+      const sfxBus = ctx.createGain();
+      sfxBus.gain.value = 1;
+      sfxBus.connect(master);
+      this.sfxBus = sfxBus;
     } catch {
       this.ctx = null;
     }
@@ -491,6 +515,211 @@ export class ChaseAudio {
     }
   }
 
+  // ---------- Sound effects (procedural) ----------
+
+  /** True if a sound effect may play right now. */
+  private sfxReady(): AudioContext | null {
+    if (this.muted) return null;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.sfxBus) return null;
+    if (ctx.state === "suspended" && this.unlocked && !this.shouldSuspend()) {
+      try {
+        void ctx.resume()?.catch?.(() => undefined);
+      } catch {
+        /* ignore */
+      }
+    }
+    return ctx;
+  }
+
+  private count(name: SfxName): void {
+    this.sfxCounts[name] = (this.sfxCounts[name] ?? 0) + 1;
+  }
+
+  private noise(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuf && this.noiseBuf.sampleRate === ctx.sampleRate) return this.noiseBuf;
+    const len = Math.floor(ctx.sampleRate * 1.0);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+    return buf;
+  }
+
+  /** Filtered noise burst (scuffs, clicks, latches). */
+  private burst(t: number, dur: number, vol: number, freq: number, q = 1, type: BiquadFilterType = "bandpass"): void {
+    const ctx = this.ctx!;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise(ctx);
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.sfxBus!);
+    src.start(t);
+    src.stop(t + dur + 0.02);
+  }
+
+  /** Short tonal note (chimes, jingles, creaks). */
+  private tone(
+    t: number,
+    freq: number,
+    dur: number,
+    vol: number,
+    type: OscillatorType = "sine",
+    endFreq?: number,
+    dest?: AudioNode,
+  ): void {
+    const ctx = this.ctx!;
+    const o = ctx.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t);
+    if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.015, dur / 4));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(dest ?? this.sfxBus!);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  /** Soft footstep thud. Crouching steps are quieter and duller. */
+  footstep(crouching = false): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("footstep");
+    const t = ctx.currentTime + 0.005;
+    this.stepSide ^= 1;
+    const v = crouching ? 0.1 : 0.26;
+    const base = (crouching ? 70 : 92) * (this.stepSide ? 1.06 : 0.95);
+    this.tone(t, base * 1.5, crouching ? 0.09 : 0.12, v, "sine", base * 0.6);
+    this.burst(t, crouching ? 0.05 : 0.07, crouching ? 0.05 : 0.12, crouching ? 700 : 1100, 0.8, "lowpass");
+  }
+
+  /** Wooden door creak plus a latch click. */
+  door(opening: boolean): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count(opening ? "door-open" : "door-close");
+    const t = ctx.currentTime + 0.005;
+    if (opening) {
+      // Rising, slightly wobbly creak.
+      this.tone(t, 180, 0.42, 0.07, "sawtooth", 330);
+      this.tone(t + 0.05, 362, 0.36, 0.03, "square", 650);
+      this.burst(t + 0.4, 0.05, 0.18, 2200, 2);
+    } else {
+      // Falling creak, then the door shuts with a thud and latch.
+      this.tone(t, 320, 0.3, 0.06, "sawtooth", 190);
+      this.tone(t + 0.3, 80, 0.16, 0.35, "sine", 45);
+      this.burst(t + 0.3, 0.06, 0.25, 1600, 1.5);
+    }
+  }
+
+  /** Closet door: a quicker wooden creak and click. */
+  closetDoor(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("closet");
+    const t = ctx.currentTime + 0.005;
+    this.tone(t, 240, 0.25, 0.06, "sawtooth", 380);
+    this.burst(t + 0.22, 0.04, 0.16, 2400, 2);
+  }
+
+  /** Shorter, hollow cabinet creak/click. */
+  cabinet(opening: boolean): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count(opening ? "cabinet-open" : "cabinet-close");
+    const t = ctx.currentTime + 0.005;
+    if (opening) {
+      this.tone(t, 420, 0.16, 0.06, "triangle", 560);
+      this.burst(t + 0.02, 0.08, 0.12, 900, 3);
+      this.burst(t + 0.15, 0.035, 0.16, 2800, 2);
+    } else {
+      this.tone(t, 520, 0.12, 0.05, "triangle", 400);
+      this.tone(t + 0.12, 140, 0.1, 0.28, "sine", 80);
+      this.burst(t + 0.12, 0.05, 0.22, 1300, 2);
+    }
+  }
+
+  /** Crisp mechanical flashlight switch click (on and off). */
+  flashlightClick(on: boolean): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("flashlight");
+    const t = ctx.currentTime + 0.003;
+    this.burst(t, 0.018, 0.45, on ? 4200 : 3600, 3, "highpass");
+    this.burst(t + 0.035, 0.022, 0.3, on ? 3000 : 2600, 3, "highpass");
+  }
+
+  /** Metallic key jingle. */
+  keyPickup(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("key");
+    const t = ctx.currentTime + 0.005;
+    const notes = [2637, 3136, 2794, 3520, 2960];
+    notes.forEach((f, i) => {
+      const tt = t + i * 0.055;
+      this.tone(tt, f, 0.18, 0.09, "triangle");
+      this.tone(tt, f * 1.51, 0.1, 0.03, "sine");
+    });
+    this.tone(t + 0.28, 1046.5, 0.5, 0.08, "sine");
+    this.tone(t + 0.28, 1568, 0.5, 0.06, "sine");
+  }
+
+  /** Bright little chime for an Easter egg. */
+  eggPickup(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("egg");
+    const t = ctx.currentTime + 0.005;
+    [783.99, 987.77, 1318.5, 1567.98].forEach((f, i) => {
+      this.tone(t + i * 0.09, f, 0.45, 0.12, "sine");
+      this.tone(t + i * 0.09, f * 2, 0.2, 0.03, "triangle");
+    });
+  }
+
+  /** Lock turning, then the door opening: clacks + a satisfying chord. */
+  unlockSound(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("unlock");
+    const t = ctx.currentTime + 0.005;
+    this.burst(t, 0.03, 0.35, 2500, 3);
+    this.burst(t + 0.12, 0.03, 0.35, 2100, 3);
+    this.tone(t + 0.12, 180, 0.08, 0.2, "square", 120);
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(t + 0.26 + i * 0.07, f, 0.6, 0.1, "triangle"));
+  }
+
+  /** Low sting when a life is lost (caught, but lives remain). */
+  lifeLost(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("life-lost");
+    const t = ctx.currentTime + 0.005;
+    this.tone(t, 160, 0.6, 0.22, "sawtooth", 70);
+  }
+
+  /** Heavy descending tone for Game Over. */
+  gameOverSound(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("game-over");
+    const t = ctx.currentTime + 0.005;
+    this.tone(t, 220, 1.6, 0.2, "sawtooth", 55);
+    this.tone(t, 233.08, 1.6, 0.14, "sawtooth", 58);
+    this.tone(t + 0.1, 55, 1.5, 0.4, "sine", 30);
+  }
+
   snapshot(): ChaseAudioSnapshot {
     return {
       mode: this.mode,
@@ -503,6 +732,7 @@ export class ChaseAudio {
       stings: this.stings,
       caughtStings: this.caughtStings,
       contextState: this.ctx?.state ?? null,
+      sfx: { ...this.sfxCounts },
     };
   }
 }

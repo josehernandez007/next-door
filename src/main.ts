@@ -4,7 +4,7 @@ import { buildWorld } from "./scene";
 import { HOUSES } from "./game/houses";
 import { STREET_NAME, buildNeighborhood, zoneAt } from "./game/houses/neighborhood";
 import { validateHouse } from "./game/houses/validate";
-import { Game } from "./game/player";
+import { Game, START_LIVES, type SfxEvent } from "./game/player";
 import { NeighborAI } from "./game/neighbors/neighborAi";
 import { buildNeighbor } from "./game/neighbors/neighborMesh";
 import { ChaseAudio } from "./audio";
@@ -25,6 +25,20 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 
 const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 200);
+
+// ---------- Player flashlight ----------
+// One SpotLight with no shadow map (cheap on iPhone Safari), attached to the camera.
+const flashlight = new THREE.SpotLight(0xffe4b8, 70, 24, 0.52, 0.55, 1.25);
+flashlight.castShadow = false;
+const flashTarget = new THREE.Object3D();
+flashlight.position.set(0.18, -0.12, 0.1);
+flashTarget.position.set(0, -0.05, -8);
+camera.add(flashlight, flashTarget);
+flashlight.target = flashTarget;
+let flashlightOn = true;
+if (params.get("flash") === "0") flashlightOn = false;
+if (params.get("flash") === "1") flashlightOn = true;
+flashlight.visible = flashlightOn;
 
 // ---------- Saved progress (houses escaped, Easter eggs found) ----------
 interface Progress {
@@ -88,6 +102,7 @@ const game = new Game(house, keyParam !== null ? Number(keyParam) : undefined, {
 saveLastKeyHouse(game.keyHouseId);
 for (const e of house.easterEggs ?? []) if (eggSaved(e.id)) game.eggsFound.add(e.id);
 const world = buildWorld(house, game.doors, game.cabinets);
+world.scene.add(camera);
 world.setKey(game.runKey);
 // Every neighbor in the house updates, animates, and chases on its own.
 const neighbors = (house.neighbors ?? []).map((config) => {
@@ -126,12 +141,16 @@ hud.innerHTML =
   '<div id="hidden-badge" hidden>HIDDEN</div>' +
   '<div id="status-pill" class="safe">SAFE</div>' +
   '<div id="progress-badge">🥚 0/3</div>' +
+  '<div id="lives-badge" aria-label="3 lives"></div>' +
+  '<button id="btn-flash" type="button" aria-label="Flashlight" aria-pressed="true">🔦</button>' +
   '<div id="key-badge" class="seeking">Find the Key</div>' +
   '<button id="btn-pause" type="button" aria-label="Pause">⏸</button>' +
   '<div id="toast" hidden></div>' +
   '<div id="vignette"></div>' +
-  '<div id="caught" hidden><div class="card"><h1>CAUGHT!</h1><p class="sub">The Neighbor got you.</p>' +
-  '<button id="try-again" type="button">Try Again</button></div></div>' +
+  '<div id="caught" hidden><div class="card"><h1 id="caught-title">CAUGHT!</h1><p class="sub" id="caught-sub">The Neighbor got you.</p>' +
+  '<div id="caught-hearts"></div><p id="caught-lives"></p>' +
+  '<p id="caught-note">The Basement Key stays hidden in the same spot.</p>' +
+  '<button id="try-again" type="button">Continue</button></div></div>' +
   '<div id="won" hidden><div class="card"><h1>YOU MADE IT!</h1><p class="sub" id="won-house"></p>' +
   '<p id="won-time"></p><p id="won-egg"></p>' +
   '<button id="play-again" type="button">Play Again</button>' +
@@ -150,8 +169,8 @@ hud.innerHTML =
   '<button id="restart" type="button" hidden>Restart</button>' +
   '<button id="sound-toggle" type="button" hidden>Sound: On</button>' +
   '<p id="overlay-eggs" hidden></p>' +
-  '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to interact · <b>Esc</b> or <b>P</b> to pause</p>' +
-  '<p id="hint-touch">Left thumb to walk · drag on the right side to look · <b>Crouch</b> and <b>Interact</b> buttons</p>' +
+  '<p id="hint-desktop">Click to look around · <b>WASD</b> or arrow keys to walk · <b>C</b> or <b>Shift</b> to crouch · <b>E</b> or click to interact · <b>F</b> for flashlight · <b>Esc</b> or <b>P</b> to pause</p>' +
+  '<p id="hint-touch">Left thumb to walk · drag on the right side to look · <b>Crouch</b>, <b>Interact</b>, and <b>🔦 Flashlight</b> buttons</p>' +
   '<button id="start" type="button">' + (isTouch ? "Tap to start" : "Click to start") + "</button>" +
   "</div></div>";
 
@@ -196,6 +215,55 @@ onTap(soundBtn, toggleSound);
 let started = false;
 const toastEl = document.getElementById("toast")!;
 const tryAgainBtn = document.getElementById("try-again") as HTMLButtonElement;
+const livesBadge = document.getElementById("lives-badge")!;
+const flashBtn = document.getElementById("btn-flash") as HTMLButtonElement;
+const caughtTitle = document.getElementById("caught-title")!;
+const caughtSub = document.getElementById("caught-sub")!;
+const caughtHearts = document.getElementById("caught-hearts")!;
+const caughtLives = document.getElementById("caught-lives")!;
+const caughtNote = document.getElementById("caught-note")!;
+let gameOverShown = false;
+
+function heartsHtml(lives: number): string {
+  let out = "";
+  for (let i = 0; i < START_LIVES; i++) out += '<span class="heart' + (i < lives ? "" : " lost") + '">♥</span>';
+  return out;
+}
+let lastLivesHtml = "";
+function refreshLives() {
+  const h = heartsHtml(game.lives);
+  if (h === lastLivesHtml) return;
+  lastLivesHtml = h;
+  livesBadge.innerHTML = h;
+  livesBadge.setAttribute("aria-label", game.lives + (game.lives === 1 ? " life" : " lives"));
+}
+refreshLives();
+
+function refreshFlashButton() {
+  flashBtn.classList.toggle("off", !flashlightOn);
+  flashBtn.setAttribute("aria-pressed", flashlightOn ? "true" : "false");
+  flashBtn.setAttribute("aria-label", flashlightOn ? "Flashlight on" : "Flashlight off");
+}
+let ignorePointerUnlock = false;
+function toggleFlashlight() {
+  flashlightOn = !flashlightOn;
+  flashlight.visible = flashlightOn;
+  chaseAudio.flashlightClick(flashlightOn);
+  refreshFlashButton();
+}
+refreshFlashButton();
+flashBtn.addEventListener("pointerdown", () => {
+  // Clicking the HUD drops pointer lock on desktop; don't treat that as a pause.
+  if (!isTouch && document.pointerLockElement === canvas) ignorePointerUnlock = true;
+});
+onTapEarly(flashBtn, toggleFlashlight);
+function onTapEarly(btn: HTMLElement, fn: () => void) {
+  btn.addEventListener("click", fn);
+  btn.addEventListener("touchend", (e) => {
+    e.preventDefault();
+    fn();
+  });
+}
 const playAgainBtn = document.getElementById("play-again") as HTMLButtonElement;
 let caughtShown = false;
 let wonShown = false;
@@ -205,7 +273,7 @@ let choosingHouse = false;
 function setOverlayMode(paused: boolean) {
   overlaySub.textContent = paused ? "Paused · " + STREET_NAME : STREET_NAME;
   overlayProgress.textContent = paused
-    ? (isTouch ? "Left thumb to walk · drag right to look · Crouch and Interact buttons" : "WASD to walk · mouse to look · C to crouch · E to interact · Esc or P to pause")
+    ? (isTouch ? "Left thumb to walk · drag right to look · Crouch, Interact, and 🔦 Flashlight buttons" : "WASD to walk · mouse to look · C to crouch · E to interact · F flashlight · Esc or P to pause")
     : progressLine();
   overlayEggs.textContent = "🥚 " + eggsLine();
   overlayEggs.hidden = !paused;
@@ -215,8 +283,12 @@ function setOverlayMode(paused: boolean) {
   startBtn.textContent = paused ? "Resume" : isTouch ? "Tap to start" : "Click to explore";
 }
 
+/** Brand new game: 3 lives, everything reset, and the key moves to a different house. */
 function resetRun() {
   game.reset();
+  gameOverShown = false;
+  caughtEl.classList.remove("gameover");
+  refreshLives();
   saveLastKeyHouse(game.keyHouseId);
   world.setKey(game.runKey);
   for (const n of neighbors) n.ai.reset();
@@ -229,7 +301,21 @@ function resetRun() {
 
 function tryAgain() {
   if (!caughtShown && !wonShown) return;
+  if (caughtShown && !gameOverShown) {
+    // Continue after a catch: back to Maple Street, key stays in the same spot.
+    continueRun();
+    return;
+  }
   resetRun();
+  start();
+}
+function continueRun() {
+  game.continueAfterCatch();
+  world.setKey(game.runKey);
+  for (const n of neighbors) n.ai.reset();
+  caughtShown = false;
+  caughtEl.hidden = true;
+  pitch = 0;
   start();
 }
 function restartRun() {
@@ -254,6 +340,7 @@ function pause() {
   if (caughtShown || wonShown || !playing) return;
   playing = false;
   pauseBtn.hidden = true;
+  flashBtn.hidden = true;
   if (document.pointerLockElement) document.exitPointerLock?.();
   keys.clear();
   choosingHouse = false;
@@ -268,6 +355,7 @@ function start() {
   playing = true;
   started = true;
   pauseBtn.hidden = false;
+  flashBtn.hidden = false;
   choosingHouse = false;
   touchButtons.hidden = !isTouch;
   if (!isTouch) canvas.requestPointerLock?.();
@@ -287,6 +375,15 @@ pauseBtn.addEventListener("touchend", (e) => {
   pause();
 });
 document.addEventListener("pointerlockchange", () => {
+  if (document.pointerLockElement === canvas) {
+    ignorePointerUnlock = false;
+    return;
+  }
+  if (ignorePointerUnlock) {
+    ignorePointerUnlock = false;
+    if (playing) canvas.requestPointerLock?.();
+    return;
+  }
   if (!isTouch && document.pointerLockElement !== canvas && playing && !caughtShown && !wonShown) pause();
 });
 
@@ -304,6 +401,7 @@ window.addEventListener("keydown", (e) => {
     game.toggleCrouch();
   }
   if (e.code === "KeyE") game.interact();
+  if (e.code === "KeyF") toggleFlashlight();
   if (e.code === "KeyP" || (e.code === "Escape" && isTouch)) pause();
 });
 window.addEventListener("keyup", (e) => keys.delete(e.code));
@@ -432,10 +530,14 @@ function showWin() {
   document.getElementById("won-time")!.textContent = "Time: " + formatTime(game.elapsed);
   document.getElementById("won-egg")!.textContent = "🥚 Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
   wonEl.hidden = false;
+  pauseBtn.hidden = true;
+  flashBtn.hidden = true;
+  touchButtons.hidden = true;
   releasePointer();
 }
 
 pauseBtn.hidden = true;
+flashBtn.hidden = true;
 
 function updateChaseAudio(closestChase: number | null) {
   chaseAudio.update({
@@ -451,6 +553,18 @@ function updateChaseAudio(closestChase: number | null) {
 document.addEventListener("visibilitychange", () => updateChaseAudio(null));
 
 // ---------- Loop ----------
+let stepDistance = 0.45;
+function playSfx(e: SfxEvent) {
+  if (e === "door-open") chaseAudio.door(true);
+  else if (e === "door-close") chaseAudio.door(false);
+  else if (e === "cabinet-open") chaseAudio.cabinet(true);
+  else if (e === "cabinet-close") chaseAudio.cabinet(false);
+  else if (e === "closet") chaseAudio.closetDoor();
+  else if (e === "key") chaseAudio.keyPickup();
+  else if (e === "egg") chaseAudio.eggPickup();
+  else if (e === "unlock") chaseAudio.unlockSound();
+}
+
 let last = performance.now();
 let lastPrompt = "";
 let lastInteractVisible = false;
@@ -480,7 +594,31 @@ function frame(now: number) {
     if (neighbors.some((n) => n.ai.state === "caught")) {
       game.caught = true;
       caughtShown = true;
+      const left = game.loseLife();
+      refreshLives();
+      caughtHearts.innerHTML = heartsHtml(left);
+      if (left > 0) {
+        gameOverShown = false;
+        caughtEl.classList.remove("gameover");
+        caughtTitle.textContent = "CAUGHT!";
+        caughtSub.textContent = "The Neighbor got you.";
+        caughtLives.textContent = left + (left === 1 ? " life left" : " lives left");
+        caughtNote.hidden = false;
+        tryAgainBtn.textContent = "Continue";
+      } else {
+        gameOverShown = true;
+        caughtEl.classList.add("gameover");
+        caughtTitle.textContent = "GAME OVER";
+        caughtSub.textContent = "The neighbors caught you 3 times.";
+        caughtLives.textContent = "No lives left";
+        caughtNote.hidden = true;
+        tryAgainBtn.textContent = "New Game";
+        chaseAudio.gameOverSound();
+      }
       caughtEl.hidden = false;
+      pauseBtn.hidden = true;
+      flashBtn.hidden = true;
+      touchButtons.hidden = true;
       releasePointer();
     }
   }
@@ -491,6 +629,20 @@ function frame(now: number) {
   const walking = moved > 0.0005;
   bobAmount += ((walking ? 1 : 0) - bobAmount) * Math.min(1, dt * 8);
   if (walking) bobPhase += dt * (game.crouching ? 6 : 9);
+
+  // Footsteps: a soft thud every stride while walking, quieter/slower when crouching.
+  if (walking && playing && !game.hiddenIn) {
+    stepDistance += moved;
+    const stride = game.crouching ? 0.95 : 0.78;
+    if (stepDistance >= stride) {
+      stepDistance = 0;
+      chaseAudio.footstep(game.crouching);
+    }
+  } else if (!walking) {
+    stepDistance = Math.max(stepDistance, 0.45);
+  }
+  // Interaction sounds queued by the game rules.
+  while (game.sfx.length) playSfx(game.sfx.shift()!);
 
   if (game.lastEggFound) {
     const egg = game.lastEggFound;
@@ -594,6 +746,9 @@ if (params.get("shot") === "1") {
   // Used by automated screenshots: skip the start screen.
   overlay.hidden = true;
   playing = true;
+  started = true;
+  pauseBtn.hidden = false;
+  flashBtn.hidden = false;
   touchButtons.hidden = !isTouch;
 }
 
@@ -634,6 +789,9 @@ if (params.get("px") && params.get("pz")) {
     eyeHeight: game.eyeHeight,
     hidden: game.hiddenIn?.id ?? null,
     caught: game.caught,
+    lives: game.lives,
+    gameOver: game.gameOver,
+    flashlight: flashlightOn,
     won: game.won,
     hasKey: game.hasKey,
     eggs: [...game.eggsFound],

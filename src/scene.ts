@@ -375,36 +375,104 @@ function wallFrame(f: WallFrameConfig): THREE.Group {
   return g;
 }
 
+/**
+ * Which house lights are switched on. Each house gets a moody mix: some porch
+ * lights on, some off, and some interior rooms lit while others are dark.
+ * Values are listed in the order of that house's lamps (porch lamp last).
+ */
+export const HOUSE_LIGHTS: Record<string, boolean[]> = {
+  // 14 Maple Lane: porch on, living room + kitchen on, bedroom dark.
+  house1: [true, true, false, true],
+  // 27 Cedar Court: porch off, a couple of rooms lit, the rest dark.
+  house2: [true, false, false, true, false, false],
+  // 88 Shadow Hill: porch on, grand hall lit, most side rooms dark.
+  house3: [true, false, true, false, false, true, true],
+  // 9 Willow Bend: porch off, living room lit, kitchen + bedroom dark.
+  house4: [true, false, false, false],
+  // 52 Birch Lane: porch on, mostly lit but one dark room.
+  house5: [false, true, true, false, true, true],
+  // 120 Hollow Oak Drive: porch off and almost everything dark (creepy).
+  house6: [false, false, true, false, false, false, false],
+};
+
+/** Which exterior windows glow, per house (cycled if a house has more windows). */
+export const HOUSE_WINDOWS: Record<string, boolean[]> = {
+  house1: [true, false, true],
+  house2: [false, true, false, false],
+  house3: [true, false, false, true],
+  house4: [false, false, true],
+  house5: [true, true, false],
+  house6: [false, true, false],
+};
+
+export function windowLit(houseId: string, index: number): boolean {
+  const pattern = HOUSE_WINDOWS[houseId];
+  if (!pattern || !pattern.length) return true;
+  return pattern[index % pattern.length];
+}
+
+/** Porch lights are the dim, warm lamps hung over each porch (intensity 10). */
+export function isPorchLamp(l: Lamp): boolean {
+  return l.intensity <= 10;
+}
+
+/** Map every lamp to on/off using HOUSE_LIGHTS (unknown houses: all on). */
+export function houseLampStates(house: HouseConfig): Map<Lamp, boolean> {
+  const out = new Map<Lamp, boolean>();
+  const groups = new Map<string, Lamp[]>();
+  for (const l of house.lamps) {
+    const lot = house.lots?.find((x) => l.x >= x.lot.minX && l.x <= x.lot.maxX && l.z >= x.lot.minZ && l.z <= x.lot.maxZ);
+    const id = lot?.houseId ?? house.id;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(l);
+  }
+  for (const [id, lamps] of groups) {
+    const pattern = HOUSE_LIGHTS[id];
+    lamps.forEach((l, i) => out.set(l, pattern ? (pattern[i] ?? true) : true));
+  }
+  return out;
+}
+
 export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: CabinetState[] = []): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1d36);
   scene.fog = house.lots ? new THREE.Fog(0x1f2138, 40, 150) : new THREE.Fog(0x1f2138, 22, 60);
 
-  // Evening light: cool sky, dim ambient, plus warm lamps inside.
-  scene.add(new THREE.HemisphereLight(0x6f7fb8, 0x2a241c, 0.75));
-  const moon = new THREE.DirectionalLight(0x9fb0e6, 0.55);
+  // Night light: cool moonlit sky, low ambient, plus warm lamps inside.
+  // Kept dim so rooms with their lights off are genuinely dark (use the flashlight!).
+  scene.add(new THREE.HemisphereLight(0x6f7fb8, 0x2a241c, house.lots ? 0.34 : 0.75));
+  const moon = new THREE.DirectionalLight(0x9fb0e6, house.lots ? 0.26 : 0.55);
   moon.position.set(-12, 18, 20);
   scene.add(moon);
-  // Neighborhood: only one real PointLight per house (the brightest lamp) to stay
-  // within iPhone WebGL light limits; every other lamp is an emissive shade.
+  const lampStates = houseLampStates(house);
+  // Neighborhood: at most two real PointLights per house (one interior + the porch
+  // light) to stay within iPhone WebGL light limits; every other lamp is an
+  // emissive shade. Lamps that are switched off are dark shades with no light.
   const litLamps = new Set<Lamp>();
   if (house.lots) {
     for (const lot of house.lots) {
-      const inside = house.lamps.filter((l) => l.x >= lot.lot.minX && l.x <= lot.lot.maxX && l.z <= lot.lot.maxZ);
-      const best = inside.sort((a, b) => b.intensity - a.intensity)[0];
-      if (best) litLamps.add(best);
+      const inside = house.lamps.filter(
+        (l) => l.x >= lot.lot.minX && l.x <= lot.lot.maxX && l.z >= lot.lot.minZ && l.z <= lot.lot.maxZ && lampStates.get(l) !== false,
+      );
+      const interior = inside.filter((l) => !isPorchLamp(l)).sort((a, b) => b.intensity - a.intensity)[0];
+      if (interior) litLamps.add(interior);
+      const porch = inside.find((l) => isPorchLamp(l));
+      if (porch) litLamps.add(porch);
     }
   } else {
     for (const l of house.lamps) litLamps.add(l);
   }
   for (const l of house.lamps) {
-    if (litLamps.has(l)) {
-      const p = new THREE.PointLight(l.color, l.intensity, house.lots ? Math.max(l.distance, 14) : l.distance, 1.6);
+    const on = lampStates.get(l) !== false;
+    if (on && litLamps.has(l)) {
+      const porch = isPorchLamp(l);
+      const p = new THREE.PointLight(l.color, porch ? l.intensity * 1.4 : l.intensity, house.lots ? Math.max(l.distance, porch ? 9 : 14) : l.distance, 1.6);
       p.position.set(l.x, l.y, l.z);
       scene.add(p);
     }
-    // Lamp shade
-    scene.add(box(0.35, 0.18, 0.35, 0xffe2b0, l.x, l.y + 0.15, l.z, { emissive: 0xffc070 }));
+    // Lamp shade (glowing when on, dull and dark when switched off)
+    if (on) scene.add(box(0.35, 0.18, 0.35, 0xffe2b0, l.x, l.y + 0.15, l.z, { emissive: 0xffc070 }));
+    else scene.add(box(0.35, 0.18, 0.35, 0x4a443c, l.x, l.y + 0.15, l.z));
   }
 
   // Ground
@@ -568,9 +636,17 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
   }
 
   // Windows: warm glow on the outside faces of the exterior walls
-  const win = (x: number, y: number, z: number, w: number, h: number, alongX: boolean) => {
+  let winIndex = 0;
+  const win = (x: number, y: number, z: number, w: number, h: number, alongX: boolean, lit = true) => {
     scene.add(box(alongX ? w + 0.16 : 0.08, h + 0.16, alongX ? 0.08 : w + 0.16, 0xe8e0d0, x, y, z));
-    scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0xffc878, x, y, z, { emissive: 0xffa94d }));
+    if (lit) scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0xffc878, x, y, z, { emissive: 0xffa94d }));
+    else {
+      // Dark window: the room behind it has its lights off.
+      scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0x141a2c, x, y, z, { emissive: 0x0a0e1c }));
+      // Mullions so dark windows still read as windows.
+      scene.add(box(alongX ? 0.06 : 0.12, h, alongX ? 0.12 : 0.06, 0xe8e0d0, x, y, z));
+      scene.add(box(alongX ? w : 0.12, 0.06, alongX ? 0.12 : w, 0xe8e0d0, x, y, z));
+    }
   };
   const indoors = house.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
   const rcx = 0;
@@ -597,7 +673,8 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
       const ccz = lotRooms.length ? (Math.min(...lotRooms.map((r) => r.minZ)) + Math.max(...lotRooms.map((r) => r.maxZ))) / 2 : rcz;
       const ox = alongX ? 0 : x < ccx ? -0.02 : 0.02;
       const oz = alongX ? (z < ccz ? -0.02 : 0.02) : 0;
-      win(x + ox, 1.6, z + oz, 1.5, 1.15, alongX);
+      const hid = lot?.houseId ?? house.id;
+      win(x + ox, 1.6, z + oz, 1.5, 1.15, alongX, windowLit(hid, winIndex++));
     }
   }
 
