@@ -1,17 +1,18 @@
 import { HOUSES } from "./index";
-import type { HouseConfig, Rect, Vec2 } from "./types";
+import type { Cabinet, Door, HideSpot, HouseConfig, Rect, Vec2 } from "./types";
 
 /**
- * Walkable neighborhood: every house placed side by side on one street.
+ * Walkable neighborhood: houses on both sides of Maple Street.
  *
- * To add House #4 later, create house4.ts and add it to HOUSES in index.ts.
- * It is placed to the right of the last house automatically, with its IDs
- * prefixed and its coordinates offset.
+ * Houses with side "south" stand across the street, mirrored so their front
+ * doors, porches, walkways, and yard signs face the street (toward -z).
+ * Every other house stands on the north side, facing +z.
  */
 
 export interface Lot {
   houseId: string;
   address: string;
+  side: "north" | "south";
   /** Where this house's local origin ended up in world coordinates. */
   offsetX: number;
   offsetZ: number;
@@ -22,12 +23,14 @@ export interface Lot {
 }
 
 export interface StreetLayout {
-  /** Front edge of the lots (lots are north of this, smaller z). */
+  /** Front edge of the north lots (north lots are north of this, smaller z). */
   frontZ: number;
   sidewalkEndZ: number;
   roadStartZ: number;
   roadEndZ: number;
   farSidewalkEndZ: number;
+  /** Street-facing edge of the south lots (== farSidewalkEndZ). */
+  southFrontZ: number;
   minX: number;
   maxX: number;
 }
@@ -49,15 +52,12 @@ export function prefixed(houseId: string, id: string): string {
   return houseId + ":" + id;
 }
 
-function shiftRect<T extends Rect>(r: T, dx: number, dz: number, houseId: string): T {
-  return {
-    ...r,
-    id: prefixed(houseId, (r as unknown as { id: string }).id),
-    minX: r.minX + dx,
-    maxX: r.maxX + dx,
-    minZ: r.minZ + dz,
-    maxZ: r.maxZ + dz,
-  };
+function flipAxis(a: Door["axis"]): Door["axis"] {
+  return a === "+z" ? "-z" : a === "-z" ? "+z" : a;
+}
+
+function flipFace(a: Cabinet["face"]): Cabinet["face"] {
+  return a === "+z" ? "-z" : a === "-z" ? "+z" : a;
 }
 
 /** Compose houses into one neighborhood. Defaults to all registered houses. */
@@ -81,103 +81,153 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
     items: [],
     easterEggs: [],
     wallFrames: [],
+    cabinets: [],
+    hideSpots: [],
     lots,
   };
 
-  const totalWidth = houses.reduce((s, h) => s + (h.bounds.maxX - h.bounds.minX), 0) + GAP * (houses.length - 1);
-  let cursor = -totalWidth / 2;
+  const north = houses.filter((h) => h.side !== "south");
+  const south = houses.filter((h) => h.side === "south");
   const frontZ = 0;
-
-  for (const h of houses) {
-    const dx = cursor - h.bounds.minX;
-    const dz = frontZ - h.bounds.maxZ; // line every lot's front up with the sidewalk
-    const id = h.id;
-    lots.push({
-      houseId: id,
-      address: h.address,
-      offsetX: dx,
-      offsetZ: dz,
-      lot: { minX: h.bounds.minX + dx, maxX: h.bounds.maxX + dx, minZ: h.bounds.minZ + dz, maxZ: frontZ },
-      frontDoor: (() => {
-        const d = h.doors.find((x) => x.id === "front");
-        return d ? { x: d.hinge.x + (d.axis === "+x" ? d.width / 2 : d.axis === "-x" ? -d.width / 2 : 0) + dx, z: d.hinge.z + dz } : { x: h.spawn.x + dx, z: h.spawn.z + dz };
-      })(),
-    });
-
-    world.rooms.push(...h.rooms.map((r) => shiftRect(r, dx, dz, id)));
-    // Drop the front-yard fence so the yard opens straight onto the sidewalk.
-    world.walls.push(
-      ...h.walls.filter((w) => !w.id.startsWith("fence-front")).map((w) => shiftRect(w, dx, dz, id)),
-    );
-    world.doors.push(
-      ...h.doors.map((d) => ({
-        ...d,
-        id: prefixed(id, d.id),
-        hinge: { x: d.hinge.x + dx, z: d.hinge.z + dz },
-        lockedPrompt: d.locked ? d.name + " — Locked (Find the Basement Key)" : d.lockedPrompt,
-      })),
-    );
-    world.closets.push(
-      ...h.closets.map((c) => ({
-        ...shiftRect(c, dx, dz, id),
-        inside: { x: c.inside.x + dx, z: c.inside.z + dz },
-        exit: { x: c.exit.x + dx, z: c.exit.z + dz },
-      })),
-    );
-    world.furniture.push(...h.furniture.map((f) => shiftRect(f, dx, dz, id)));
-    world.lamps.push(...h.lamps.map((l) => ({ ...l, x: l.x + dx, z: l.z + dz })));
-    for (const n of h.neighbors ?? []) {
-      world.neighbors!.push({
-        ...n,
-        id: prefixed(id, n.id),
-        spawn: n.spawn ? { ...n.spawn, x: n.spawn.x + dx, z: n.spawn.z + dz } : undefined,
-        patrolWaypoints: n.patrolWaypoints.map((p) => ({ x: p.x + dx, z: p.z + dz })),
-      });
-    }
-    for (const p of h.neighborPatrol ?? []) {
-      (world.neighborPatrol ??= []).push({
-        ...p,
-        neighborId: prefixed(id, p.neighborId),
-        waypoints: p.waypoints.map((w) => ({ x: w.x + dx, z: w.z + dz })),
-      });
-    }
-    for (const item of h.items ?? []) {
-      world.items!.push({
-        ...item,
-        id: prefixed(id, item.id),
-        x: item.x + dx,
-        z: item.z + dz,
-        unlocks: item.unlocks ? prefixed(id, item.unlocks) : undefined,
-        label: h.address + " Key",
-      });
-    }
-    for (const e of h.easterEggs ?? []) {
-      world.easterEggs!.push({ ...e, id: prefixed(id, e.id), x: e.x + dx, z: e.z + dz });
-    }
-    for (const f of h.wallFrames ?? []) {
-      world.wallFrames!.push({ ...f, id: prefixed(id, f.id), x: f.x + dx, z: f.z + dz });
-    }
-
-    cursor += h.bounds.maxX - h.bounds.minX + GAP;
-  }
-
-  const left = lots.length ? lots[0].lot.minX : -10;
-  const right = lots.length ? lots[lots.length - 1].lot.maxX : 10;
-  const backZ = Math.min(...lots.map((l) => l.lot.minZ), -10);
   const street: StreetLayout = {
     frontZ,
     sidewalkEndZ: frontZ + SIDEWALK,
     roadStartZ: frontZ + SIDEWALK + CURB,
     roadEndZ: frontZ + SIDEWALK + CURB + ROAD,
     farSidewalkEndZ: frontZ + SIDEWALK + CURB + ROAD + CURB + SIDEWALK,
-    minX: left - MARGIN,
-    maxX: right + MARGIN,
+    southFrontZ: frontZ + SIDEWALK + CURB + ROAD + CURB + SIDEWALK,
+    minX: 0,
+    maxX: 0,
   };
+
+  const placeRow = (row: HouseConfig[], side: "north" | "south") => {
+    const totalWidth = row.reduce((s, h) => s + (h.bounds.maxX - h.bounds.minX), 0) + GAP * Math.max(0, row.length - 1);
+    let cursor = -totalWidth / 2;
+    for (const h of row) {
+      const dx = cursor - h.bounds.minX;
+      const id = h.id;
+      const mirrored = side === "south";
+      // North: local front (maxZ) lines up with the north sidewalk.
+      // South: local front (maxZ) lines up with the south sidewalk, z flipped.
+      const dz = mirrored ? 0 : frontZ - h.bounds.maxZ;
+      const southFront = street.southFrontZ;
+      const tz = (z: number) => (mirrored ? southFront + (h.bounds.maxZ - z) : z + dz);
+      const rect = <T extends Rect>(r: T): T => ({
+        ...r,
+        id: prefixed(id, (r as unknown as { id: string }).id),
+        minX: r.minX + dx,
+        maxX: r.maxX + dx,
+        minZ: mirrored ? tz(r.maxZ) : r.minZ + dz,
+        maxZ: mirrored ? tz(r.minZ) : r.maxZ + dz,
+      });
+      const pt = (p: Vec2): Vec2 => ({ x: p.x + dx, z: tz(p.z) });
+      const yaw = (y: number) => (mirrored ? Math.PI - y : y);
+
+      const fd = h.doors.find((x) => x.id === "front");
+      lots.push({
+        houseId: id,
+        address: h.address,
+        side,
+        offsetX: dx,
+        offsetZ: mirrored ? southFront + h.bounds.maxZ : dz,
+        lot: {
+          minX: h.bounds.minX + dx,
+          maxX: h.bounds.maxX + dx,
+          minZ: mirrored ? southFront : h.bounds.minZ + dz,
+          maxZ: mirrored ? southFront + (h.bounds.maxZ - h.bounds.minZ) : frontZ,
+        },
+        frontDoor: fd
+          ? pt({ x: fd.hinge.x + (fd.axis === "+x" ? fd.width / 2 : fd.axis === "-x" ? -fd.width / 2 : 0), z: fd.hinge.z })
+          : pt(h.spawn),
+      });
+
+      world.rooms.push(...h.rooms.map((r) => rect(r)));
+      // Drop the front-yard fence so the yard opens straight onto the sidewalk.
+      world.walls.push(...h.walls.filter((w) => !w.id.startsWith("fence-front")).map((w) => rect(w)));
+      world.doors.push(
+        ...h.doors.map((d) => ({
+          ...d,
+          id: prefixed(id, d.id),
+          hinge: pt(d.hinge),
+          axis: mirrored ? flipAxis(d.axis) : d.axis,
+          swing: (mirrored ? -d.swing : d.swing) as 1 | -1,
+          lockedPrompt: d.locked ? d.name + " — Locked (Find the Basement Key)" : d.lockedPrompt,
+        })),
+      );
+      world.closets.push(
+        ...h.closets.map((c) => ({
+          ...rect(c),
+          inside: pt(c.inside),
+          exit: pt(c.exit),
+          hiddenYaw: yaw(c.hiddenYaw),
+        })),
+      );
+      world.furniture.push(...h.furniture.map((f) => rect(f)));
+      world.lamps.push(...h.lamps.map((l) => ({ ...l, ...pt(l) })));
+      for (const c of h.cabinets ?? []) {
+        world.cabinets!.push({ ...rect(c), face: mirrored ? flipFace(c.face) : c.face });
+      }
+      for (const s of h.hideSpots ?? []) {
+        const spot: HideSpot = {
+          ...s,
+          ...pt(s),
+          id: prefixed(id, s.id),
+          closetId: s.closetId ? prefixed(id, s.closetId) : undefined,
+          cabinetId: s.cabinetId ? prefixed(id, s.cabinetId) : undefined,
+        };
+        world.hideSpots!.push(spot);
+      }
+      for (const n of h.neighbors ?? []) {
+        world.neighbors!.push({
+          ...n,
+          id: prefixed(id, n.id),
+          spawn: n.spawn ? { ...n.spawn, ...pt(n.spawn), yaw: n.spawn.yaw !== undefined ? yaw(n.spawn.yaw) : undefined } : undefined,
+          patrolWaypoints: n.patrolWaypoints.map((p) => pt(p)),
+        });
+      }
+      for (const p of h.neighborPatrol ?? []) {
+        (world.neighborPatrol ??= []).push({
+          ...p,
+          neighborId: prefixed(id, p.neighborId),
+          waypoints: p.waypoints.map((w) => pt(w)),
+        });
+      }
+      // Keys are placed at hiding spots each run (see Game.placeKey), not copied.
+      for (const item of (h.items ?? []).filter((i) => i.kind !== "key" || !(h.hideSpots ?? []).length)) {
+        world.items!.push({
+          ...item,
+          ...pt(item),
+          id: prefixed(id, item.id),
+          unlocks: item.unlocks ? prefixed(id, item.unlocks) : undefined,
+          label: h.address + " Key",
+        });
+      }
+      for (const e of h.easterEggs ?? []) {
+        world.easterEggs!.push({ ...e, ...pt(e), id: prefixed(id, e.id) });
+      }
+      for (const f of h.wallFrames ?? []) {
+        world.wallFrames!.push({ ...f, ...pt(f), id: prefixed(id, f.id), rotY: mirrored ? Math.PI - f.rotY : f.rotY });
+      }
+
+      cursor += h.bounds.maxX - h.bounds.minX + GAP;
+    }
+  };
+
+  placeRow(north, "north");
+  placeRow(south, "south");
+
+  const left = Math.min(...lots.map((l) => l.lot.minX));
+  const right = Math.max(...lots.map((l) => l.lot.maxX));
+  const backZ = Math.min(...lots.filter((l) => l.side === "north").map((l) => l.lot.minZ), -10);
+  const southLots = lots.filter((l) => l.side === "south");
+  const southBackZ = southLots.length ? Math.max(...southLots.map((l) => l.lot.maxZ)) : street.farSidewalkEndZ + 3;
+  street.minX = left - MARGIN;
+  street.maxX = right + MARGIN;
   world.street = street;
 
   // Outer boundary: invisible walls just past the edges of the neighborhood.
   const bMinZ = backZ - 3;
-  const bMaxZ = street.farSidewalkEndZ + 3;
+  const bMaxZ = southLots.length ? southBackZ + 3 : street.farSidewalkEndZ + 3;
   const bMinX = street.minX;
   const bMaxX = street.maxX;
   const T = 0.5;
@@ -189,13 +239,20 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
   );
   world.bounds = { minX: bMinX, maxX: bMaxX, minZ: bMinZ, maxZ: bMaxZ };
 
-  // Spawn on the sidewalk in the middle of the street, facing the houses.
-  world.spawn = { x: 0, z: frontZ + SIDEWALK / 2, yaw: 0 };
+  // Spawn in the middle of the road, looking along the street so houses on
+  // both sides are in view.
+  world.spawn = { x: street.minX + 3, z: (street.roadStartZ + street.roadEndZ) / 2, yaw: -Math.PI / 2 };
   return { world, lots, street };
 }
 
 /** Which lot (if any) the player is standing in. */
-export function zoneAt(lots: Lot[], p: Vec2, frontZ = 0): Lot | null {
-  if (p.z > frontZ + 0.3) return null;
-  return lots.find((l) => p.x >= l.lot.minX && p.x <= l.lot.maxX && p.z >= l.lot.minZ - 3) ?? null;
+export function zoneAt(lots: Lot[], p: Vec2, _frontZ = 0): Lot | null {
+  return (
+    lots.find(
+      (l) =>
+        p.x >= l.lot.minX &&
+        p.x <= l.lot.maxX &&
+        (l.side === "south" ? p.z >= l.lot.minZ - 0.3 && p.z <= l.lot.maxZ + 3 : p.z <= l.lot.maxZ + 0.3 && p.z >= l.lot.minZ - 3),
+    ) ?? null
+  );
 }

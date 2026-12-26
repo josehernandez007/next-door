@@ -181,6 +181,8 @@ export const house2: HouseConfig = {
     { id: "tree-2", kind: "tree", minX: 8.5, maxX: 9.5, minZ: 10.5, maxZ: 11.5, color: 0x4a3524 },
     { id: "bush-1", kind: "bush", minX: -5.0, maxX: -3.8, minZ: 5.4, maxZ: 6.4, color: 0x2f4a2a },
     { id: "mailbox", kind: "box", minX: 1.8, maxX: 2.2, minZ: 14.8, maxZ: 15.2, color: 0x2d3b55 },
+    // Guest bed in the study
+    { id: "bed", kind: "bed", minX: -7.9, maxX: -6.0, minZ: -1.85, maxZ: 0.05, color: 0x3f6f8a },
   ],
 
   lamps: [
@@ -215,5 +217,15 @@ export const house2: HouseConfig = {
   easterEggs: [
     // Mysterious VHS tape tucked on the study desk.
     { id: "vhs-tape", kind: "vhs", name: "Mysterious VHS Tape", x: -4.75, z: -6.35, y: 0.78 },
+  ],
+
+  cabinets: [
+    // Cupboard in the entryway.
+    { id: "cabinet-entry", name: "Cabinet", minX: -1.8, maxX: -0.4, minZ: 4.3, maxZ: 4.95, face: "-z", color: 0x5a4636 },
+  ],
+  hideSpots: [
+    { id: "hide-closet", kind: "closet", x: 7.35, z: -0.5, y: 0.1, closetId: "closet-kitchen" },
+    { id: "hide-bed", kind: "under-bed", x: -6.95, z: -0.9, y: 0.07 },
+    { id: "hide-cabinet", kind: "cabinet", x: -1.1, z: 4.62, y: 0.12, cabinetId: "cabinet-entry" },
   ],
 };

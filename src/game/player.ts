@@ -5,7 +5,7 @@ import {
   type Collider,
   type Obb,
 } from "./collision";
-import type { Closet, Door, EasterEgg, HouseConfig, ItemSpawn, Vec2 } from "./houses/types";
+import type { Cabinet, Closet, Door, EasterEgg, HideSpot, HouseConfig, ItemSpawn, Vec2 } from "./houses/types";
 
 export const EYE_STAND = 1.65;
 export const EYE_CROUCH = 1.0;
@@ -21,6 +21,29 @@ export function pickKeyHouseIndex(count: number, index?: number, random: () => n
   return Math.min(count - 1, Math.floor(random() * count));
 }
 
+/**
+ * Pick the house that hides the key this run: random, but never the same house
+ * as the previous run (when there is more than one house).
+ */
+export function pickNextKeyHouseId(
+  houseIds: string[],
+  lastHouseId: string | null | undefined,
+  rng: () => number = Math.random,
+): string | null {
+  if (houseIds.length === 0) return null;
+  const pool = houseIds.length > 1 && lastHouseId ? houseIds.filter((id) => id !== lastHouseId) : houseIds;
+  const choices = pool.length ? pool : houseIds;
+  const i = Math.min(choices.length - 1, Math.max(0, Math.floor(rng() * choices.length)));
+  return choices[i];
+}
+
+export interface CabinetState {
+  cabinet: Cabinet;
+  /** 0 = closed, 1 = open. */
+  open: number;
+  target: 0 | 1;
+}
+
 export interface DoorState {
   door: Door;
   /** 0 = closed, 1 = open. */
@@ -32,7 +55,8 @@ export type InteractTarget =
   | { type: "door"; door: DoorState }
   | { type: "closet"; closet: Closet; action: "hide" | "exit" }
   | { type: "item"; item: ItemSpawn }
-  | { type: "egg"; egg: EasterEgg };
+  | { type: "egg"; egg: EasterEgg }
+  | { type: "cabinet"; cabinet: CabinetState };
 
 export interface PlayerInput {
   /** Forward/back, -1..1. */
@@ -71,6 +95,16 @@ export class Game {
   runKey: ItemSpawn | null = null;
   /** Neighborhood: house id where the key is hidden this run. */
   keyHouseId: string | null = null;
+  /** House id that hid the key on the previous run (never repeated). */
+  lastKeyHouseId: string | null = null;
+  /** Where the key is hidden this run (neighborhood). */
+  keySpot: HideSpot | null = null;
+  /** Openable cabinets. */
+  readonly cabinets: CabinetState[];
+  /** Deterministic key placement (tests / screenshots): house index and spot kind. */
+  private forcedKeyIndex: number | undefined;
+  private forcedSpotKind: string | undefined;
+  private rng: () => number;
   /** Neighborhood: house ids whose basement door has been unlocked (kept across catches). */
   readonly cleared = new Set<string>();
   /** Neighborhood: set when a house is newly cleared; read (and cleared) by the HUD. */
@@ -80,8 +114,13 @@ export class Game {
   /** False while paused or on a menu, so the run timer stops. */
   clockRunning = true;
 
-  constructor(house: HouseConfig, keyHouseIndex?: number) {
+  constructor(house: HouseConfig, keyHouseIndex?: number, opts: { lastKeyHouseId?: string | null; spotKind?: string; rng?: () => number } = {}) {
     this.house = house;
+    this.forcedKeyIndex = keyHouseIndex;
+    this.forcedSpotKind = opts.spotKind;
+    this.lastKeyHouseId = opts.lastKeyHouseId ?? null;
+    this.rng = opts.rng ?? Math.random;
+    this.cabinets = (house.cabinets ?? []).map((cabinet) => ({ cabinet, open: 0, target: 0 }));
     this.collider = buildCollider(house);
     this.doors = house.doors.map((door) => ({
       door,
@@ -94,22 +133,83 @@ export class Game {
     if (this.isNeighborhood) this.placeKey(keyHouseIndex);
   }
 
-  /** Neighborhood: hide the single Basement Key in one house (random unless an index is given). */
+  /** House ids that have somewhere to hide the key. */
+  keyHouseIds(): string[] {
+    const spots = this.house.hideSpots ?? [];
+    if (spots.length) return [...new Set(spots.map((s) => s.id.split(":")[0]))];
+    return (this.house.items ?? []).filter((i) => i.kind === "key").map((k) => k.id.split(":")[0]);
+  }
+
+  /**
+   * Neighborhood: hide the single Basement Key in one house, in one of that
+   * house's hiding spots. The house is never the same as the previous run
+   * unless an explicit index is given (tests / screenshots).
+   */
   placeKey(index?: number): void {
+    const spots = this.house.hideSpots ?? [];
+    if (spots.length) {
+      const ids = this.keyHouseIds();
+      let houseId: string | null;
+      if (index !== undefined && Number.isFinite(index)) houseId = ids[pickKeyHouseIndex(ids.length, index)];
+      else houseId = pickNextKeyHouseId(ids, this.lastKeyHouseId, this.rng);
+      const inHouse = spots.filter((s) => s.id.split(":")[0] === houseId);
+      let choices = inHouse;
+      if (this.forcedSpotKind) {
+        const f = inHouse.filter((s) => s.kind === this.forcedSpotKind);
+        if (f.length) choices = f;
+      }
+      const spot = choices[Math.min(choices.length - 1, Math.floor(this.rng() * choices.length))] ?? inHouse[0];
+      this.keySpot = spot ?? null;
+      this.keyHouseId = houseId;
+      this.runKey = spot
+        ? { id: houseId + ":basement-key", kind: "key", x: spot.x, z: spot.z, y: spot.y ?? 0.1, unlocks: houseId + ":basement", label: "Basement Key" }
+        : null;
+      if (houseId) this.lastKeyHouseId = houseId;
+      return;
+    }
     const keys = (this.house.items ?? []).filter((i) => i.kind === "key");
     const key = keys[pickKeyHouseIndex(keys.length, index)] ?? null;
     this.runKey = key;
     this.keyHouseId = key ? key.id.split(":")[0] : null;
   }
 
+  cabinetState(id: string | undefined): CabinetState | undefined {
+    return this.cabinets.find((c) => c.cabinet.id === id);
+  }
+
+  /** True if the run key can be seen / picked up right now. */
+  keyReachable(item: ItemSpawn): boolean {
+    if (!this.keySpot || item.id !== this.runKey?.id) return true;
+    const spot = this.keySpot;
+    if (spot.kind === "under-bed") return this.crouching;
+    if (spot.kind === "closet") return this.hiddenIn?.id === spot.closetId;
+    if (spot.kind === "cabinet") {
+      const c = this.cabinetState(spot.cabinetId);
+      return !!c && c.open > 0.6;
+    }
+    return true;
+  }
+
+  /** True if the run key should be drawn right now. */
+  keyVisible(): boolean {
+    if (!this.runKey || !this.keySpot) return true;
+    if (this.keySpot.kind === "cabinet") {
+      const c = this.cabinetState(this.keySpot.cabinetId);
+      return !!c && c.open > 0.35;
+    }
+    return true;
+  }
+
   /** Items that exist this run (neighborhood: only the one chosen key). */
   get activeItems(): ItemSpawn[] {
     const items = this.house.items ?? [];
     if (!this.isNeighborhood) return items;
+    if ((this.house.hideSpots ?? []).length) return this.runKey ? [this.runKey] : [];
     return items.filter((i) => i.kind !== "key" || i.id === this.runKey?.id);
   }
 
   get hasKey(): boolean {
+    if (this.runKey && (this.house.hideSpots ?? []).length && this.isNeighborhood) return this.inventory.has(this.runKey.id);
     return (this.house.items ?? []).some((i) => i.kind === "key" && this.inventory.has(i.id));
   }
 
@@ -174,8 +274,12 @@ export class Game {
     this.lastEggFound = null;
     for (const d of this.doors) d.door.locked = this.lockedAtStart.get(d.door.id) ?? d.door.locked;
     this.lastCleared = null;
-    // New run: hide the key in a new random house. Every basement starts locked.
-    if (this.isNeighborhood) this.placeKey();
+    for (const c of this.cabinets) {
+      c.open = 0;
+      c.target = 0;
+    }
+    // New run: hide the key in a different random house. Every basement starts locked.
+    if (this.isNeighborhood) this.placeKey(this.forcedKeyIndex);
   }
 
   toggleCrouch(): void {
@@ -192,6 +296,13 @@ export class Game {
   }
 
   update(dt: number, input: PlayerInput): void {
+    // Cabinet doors swing smoothly.
+    for (const c of this.cabinets) {
+      const step = dt / DOOR_SWING_SECONDS;
+      if (c.open < c.target) c.open = Math.min(c.target, c.open + step);
+      else if (c.open > c.target) c.open = Math.max(c.target, c.open - step);
+    }
+
     // Doors swing smoothly.
     for (const d of this.doors) {
       const step = dt / DOOR_SWING_SECONDS;
@@ -230,7 +341,13 @@ export class Game {
 
   /** What the player is aiming at within reach, if anything. */
   findTarget(): InteractTarget | null {
-    if (this.hiddenIn) return { type: "closet", closet: this.hiddenIn, action: "exit" };
+    if (this.hiddenIn) {
+      // A key hidden in this closet can be picked up while hiding here.
+      const key = this.runKey;
+      if (key && this.keySpot?.kind === "closet" && !this.inventory.has(key.id) && this.hiddenIn.id === this.keySpot.closetId)
+        return { type: "item", item: key };
+      return { type: "closet", closet: this.hiddenIn, action: "exit" };
+    }
     const f = this.facing();
     let best: InteractTarget | null = null;
     let bestScore = Infinity;
@@ -261,7 +378,11 @@ export class Game {
       consider({ x: cx, z: cz }, { type: "closet", closet: c, action: "hide" }, INTERACT_RANGE + 0.4);
     }
     for (const item of this.activeItems) {
-      if (!this.inventory.has(item.id)) consider(item, { type: "item", item }, INTERACT_RANGE);
+      if (!this.inventory.has(item.id) && this.keyReachable(item)) consider(item, { type: "item", item }, INTERACT_RANGE);
+    }
+    for (const c of this.cabinets) {
+      const cab = c.cabinet;
+      consider({ x: (cab.minX + cab.maxX) / 2, z: (cab.minZ + cab.maxZ) / 2 }, { type: "cabinet", cabinet: c }, INTERACT_RANGE);
     }
     for (const egg of this.house.easterEggs ?? []) {
       if (!this.eggsFound.has(egg.id)) consider(egg, { type: "egg", egg }, INTERACT_RANGE);
@@ -275,6 +396,7 @@ export class Game {
     if (t.type === "closet") return t.action === "exit" ? "Leave Closet" : "Hide in " + t.closet.name;
     if (t.type === "item") return t.item.kind === "key" ? (this.isNeighborhood ? "Pick up Basement Key" : "Pick up " + (t.item.label ?? "Basement Key")) : "Pick up";
     if (t.type === "egg") return "Look at " + t.egg.name;
+    if (t.type === "cabinet") return (t.cabinet.target === 1 ? "Close " : "Open ") + t.cabinet.cabinet.name;
     if (t.door.door.locked) {
       const key = this.keyFor(t.door.door.id);
       if (key && this.inventory.has(key.id)) return "Unlock " + t.door.door.name;
@@ -296,6 +418,10 @@ export class Game {
     if (t.type === "item") {
       this.inventory.add(t.item.id);
       return this.showMessage(t.item.kind === "key" ? (this.isNeighborhood ? "Key Found!" : "Got the " + (t.item.label ?? "Basement Key") + "!") : "Picked up");
+    }
+    if (t.type === "cabinet") {
+      t.cabinet.target = t.cabinet.target === 1 ? 0 : 1;
+      return null;
     }
     if (t.type === "egg") {
       this.eggsFound.add(t.egg.id);

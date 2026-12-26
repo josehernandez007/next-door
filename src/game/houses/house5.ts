@@ -1,0 +1,210 @@
+import type { HouseConfig } from "./types";
+import type { NeighborConfig } from "../neighbors/types";
+
+/**
+ * The Neighbor of House #2: "The Sprinter". Faster on patrol and in a chase,
+ * and gives up searching sooner.
+ */
+export const house5Neighbor: NeighborConfig = {
+  id: "gardener",
+  name: "Coach Carter",
+  personality: "coach",
+  outfitColor: 0x2d6fb5, // blue tracksuit
+  patrolSpeed: 2.3,
+  chaseSpeed: 4.3,
+  visionRange: 9.5,
+  crouchVisionRange: 5.5,
+  visionHalfAngleDeg: 52,
+  searchDurationSec: 3.5,
+  catchRadius: 1.0,
+  spawn: { x: -5.0, z: 2.0, yaw: -Math.PI},
+  waypointPauseSec: 0.4,
+  patrolWaypoints: [
+    { x: -5.0, z: 2.0 }, // kitchen
+    { x: -5.0, z: -3.0 }, // kitchen, back
+    { x: -2.8, z: -4.5 }, // kitchen -> back hall doorway
+    { x: 0, z: -4.5 }, // back hall
+    { x: 2.8, z: -4.0 }, // back hall -> study doorway
+    { x: 4.5, z: -4.0 }, // study
+    { x: 5.0, z: -1.0 }, // study -> living doorway
+    { x: 4.6, z: 1.6 }, // living room
+    { x: 2.8, z: 3.0 }, // living -> entryway doorway
+    { x: 0, z: 3.2 }, // entryway
+    { x: -0.1, z: 4.3 }, // in front of the front door
+    { x: 0, z: 5.8 }, // porch
+    { x: -0.1, z: 4.3 }, // back inside through the front door
+    { x: 0, z: 3.0 }, // entryway
+    { x: -2.8, z: 2.5 }, // entryway -> kitchen doorway
+  ],
+};
+
+/**
+ * House #2: "27 Cedar Court" (Medium).
+ * Yard, porch, entryway, living room, study, kitchen, a back hall, two
+ * hiding closets, the Basement Key, and a locked basement door.
+ *
+ *        x=-8            x=-2   x=2              x=8
+ *  z=-7   +----------------+------+----------------+
+ *         |     STUDY      | BACK |    KITCHEN     |
+ *         |                | HALL |                |
+ *  z=-2   +----[door]------+      +-----[door]-----+
+ *         |  LIVING ROOM   | ENTRY|                |
+ *         |  Closet A      | WAY  |                |
+ *  z=5    +----------------+[front]+---------------+
+ *         |            PORCH / YARD                |
+ *  z=16   +----------------------------------------+
+ */
+
+const WALL = 0x8fa9c4; // slate blue
+const FENCE = 0x5e6b78;
+const T = 0.2;
+
+export const house5: HouseConfig = {
+  id: "house5",
+  name: "House #5",
+  address: "52 Birch Lane",
+  difficulty: "Medium",
+  tagline: "A slate-blue house across the street. Coach Carter jogs his rounds.",
+  bounds: { minX: -12, maxX: 12, minZ: -7, maxZ: 16 },
+  spawn: { x: 0, z: 13, yaw: 0},
+
+  rooms: [
+    { id: "yard", name: "Front Yard", minX: -12, maxX: 12, minZ: 5, maxZ: 16, floor: "grass" },
+    { id: "porch", name: "Porch", minX: -2.5, maxX: 2.5, minZ: 5, maxZ: 6.8, floor: "porch" },
+    { id: "entry", name: "Entryway", minX: -2, maxX: 2, minZ: -2, maxZ: 5, floor: "tile" },
+    { id: "hall", name: "Back Hall", minX: -2, maxX: 2, minZ: -7, maxZ: -2, floor: "wood" },
+    { id: "living", name: "Living Room", minX: 2, maxX: 8, minZ: -2, maxZ: 5, floor: "wood" },
+    { id: "study", name: "Study", minX: 2, maxX: 8, minZ: -7, maxZ: -2, floor: "carpet" },
+    { id: "kitchen", name: "Kitchen", minX: -8, maxX: -2, minZ: -7, maxZ: 5, floor: "tile" },
+  ],
+
+  walls: [
+    { id: "ext-east", kind: "wall", minX: 8, maxX: 8 + T, minZ: -7 - T, maxZ: 5 + T, color: WALL },
+    { id: "ext-west", kind: "wall", minX: -8 - T, maxX: -8, minZ: -7 - T, maxZ: 5 + T, color: WALL },
+    // Back wall with the locked basement door gap (x 0.0 .. 1.1) in the back hall
+    { id: "ext-back-a", kind: "wall", minX: 0, maxX: 8, minZ: -7 - T, maxZ: -7, color: WALL },
+    { id: "ext-back-b", kind: "wall", minX: -8, maxX: -1.1, minZ: -7 - T, maxZ: -7, color: WALL },
+    // Front wall with the front door gap (x -0.7 .. 0.7)
+    { id: "ext-front-a", kind: "wall", minX: 0.7, maxX: 8, minZ: 5, maxZ: 5 + T, color: WALL },
+    { id: "ext-front-b", kind: "wall", minX: -8, maxX: -0.7, minZ: 5, maxZ: 5 + T, color: WALL },
+
+    // West side wall (x = -2): living/study <-> entry/back hall, two doorways
+    { id: "int-west-a", kind: "wall", minX: 2 - T / 2, maxX: 2 + T / 2, minZ: -7, maxZ: -4.6, color: WALL },
+    { id: "int-west-b", kind: "wall", minX: 2 - T / 2, maxX: 2 + T / 2, minZ: -3.3, maxZ: 2.4, color: WALL },
+    { id: "int-west-c", kind: "wall", minX: 2 - T / 2, maxX: 2 + T / 2, minZ: 3.7, maxZ: 5, color: WALL },
+
+    // East side wall (x = 2): kitchen <-> entry/back hall, two doorways
+    { id: "int-east-a", kind: "wall", minX: -2 - T / 2, maxX: -2 + T / 2, minZ: -7, maxZ: -5.1, color: WALL },
+    { id: "int-east-b", kind: "wall", minX: -2 - T / 2, maxX: -2 + T / 2, minZ: -3.8, maxZ: 1.9, color: WALL },
+    { id: "int-east-c", kind: "wall", minX: -2 - T / 2, maxX: -2 + T / 2, minZ: 3.2, maxZ: 5, color: WALL },
+
+    // Living room / study wall (z = -2), doorway x -5.6 .. -4.3
+    { id: "int-study-a", kind: "wall", minX: 5.6, maxX: 8, minZ: -2 - T / 2, maxZ: -2 + T / 2, color: WALL },
+    { id: "int-study-b", kind: "wall", minX: 2, maxX: 4.3, minZ: -2 - T / 2, maxZ: -2 + T / 2, color: WALL },
+
+    // Entryway / back hall wall (z = -2), open archway x -0.8 .. 0.8
+    { id: "int-hall-a", kind: "wall", minX: 0.8, maxX: 2 - T / 2, minZ: -2 - T / 2, maxZ: -2 + T / 2, color: WALL },
+    { id: "int-hall-b", kind: "wall", minX: -2 + T / 2, maxX: -0.8, minZ: -2 - T / 2, maxZ: -2 + T / 2, color: WALL },
+
+    // Yard fence with a gate gap at the front (x -1.2 .. 1.2)
+    { id: "fence-east", kind: "fence", minX: 11.85, maxX: 12, minZ: 5, maxZ: 16, color: FENCE },
+    { id: "fence-west", kind: "fence", minX: -12, maxX: -11.85, minZ: 5, maxZ: 16, color: FENCE },
+    { id: "fence-front-a", kind: "fence", minX: 1.2, maxX: 12, minZ: 15.85, maxZ: 16, color: FENCE },
+    { id: "fence-front-b", kind: "fence", minX: -12, maxX: -1.2, minZ: 15.85, maxZ: 16, color: FENCE },
+    { id: "fence-back-w", kind: "fence", minX: 8 + T, maxX: 12, minZ: 5, maxZ: 5.15, color: FENCE },
+    { id: "fence-back-e", kind: "fence", minX: -12, maxX: -8 - T, minZ: 5, maxZ: 5.15, color: FENCE },
+
+    // Porch railings
+    { id: "porch-rail-w", kind: "low", minX: 2.4, maxX: 2.5, minZ: 5.2, maxZ: 6.8, color: 0xe8e0d0 },
+    { id: "porch-rail-e", kind: "low", minX: -2.5, maxX: -2.4, minZ: 5.2, maxZ: 6.8, color: 0xe8e0d0 },
+    { id: "porch-rail-fa", kind: "low", minX: 1.0, maxX: 2.5, minZ: 6.7, maxZ: 6.8, color: 0xe8e0d0 },
+    { id: "porch-rail-fb", kind: "low", minX: -2.5, maxX: -1.0, minZ: 6.7, maxZ: 6.8, color: 0xe8e0d0 },
+  ],
+
+  doors: [
+    { id: "front", name: "Front Door", hinge: { x: 0.7, z: 5.1 }, axis: "-x", width: 1.4, swing: 1, locked: false, color: 0xc8642a },
+    { id: "living-entry", name: "Living Room Door", hinge: { x: 2, z: 2.4 }, axis: "+z", width: 1.3, swing: -1, locked: false, color: 0x8b5a34 },
+    { id: "study-hall", name: "Study Door", hinge: { x: 2, z: -4.6 }, axis: "+z", width: 1.3, swing: -1, locked: false, color: 0x8b5a34 },
+    { id: "living-study", name: "Study Door", hinge: { x: 5.6, z: -2 }, axis: "-x", width: 1.3, swing: -1, locked: false, color: 0x8b5a34 },
+    { id: "kitchen-entry", name: "Kitchen Door", hinge: { x: -2, z: 1.9 }, axis: "+z", width: 1.3, swing: 1, locked: false, color: 0x8b5a34 },
+    { id: "kitchen-hall", name: "Kitchen Door", hinge: { x: -2, z: -5.1 }, axis: "+z", width: 1.3, swing: -1, locked: false, color: 0x8b5a34 },
+    {
+      id: "basement",
+      name: "Basement Door",
+      hinge: { x: 0, z: -7.1 },
+      axis: "-x",
+      width: 1.1,
+      swing: -1,
+      locked: true,
+      lockedPrompt: "Basement Door — Locked (Find the key)",
+      color: 0x3d4a3a,
+    },
+  ],
+
+  closets: [
+    {
+      id: "closet-living",
+      name: "Closet",
+      minX: 6.75, maxX: 7.95, minZ: 0.2, maxZ: 2.2,
+      inside: { x: 7.35, z: 1.2 },
+      exit: { x: 6.2, z: 1.2 },
+      hiddenYaw: Math.PI / 2,
+    },
+    {
+      id: "closet-kitchen",
+      name: "Closet",
+      minX: -7.95, maxX: -6.75, minZ: -1.5, maxZ: 0.5,
+      inside: { x: -7.35, z: -0.5 },
+      exit: { x: -6.2, z: -0.5 },
+      hiddenYaw: -Math.PI / 2,
+    },
+  ],
+
+  furniture: [
+    // Living room
+    { id: "sofa", kind: "sofa", minX: 3.4, maxX: 6.2, minZ: 4.1, maxZ: 4.9, color: 0x6a5a7a },
+    { id: "coffee-table", kind: "table", minX: 4.0, maxX: 5.6, minZ: 2.4, maxZ: 3.4, color: 0x6b4528 },
+    { id: "tv-stand", kind: "tv", minX: 2.4, maxX: 3.4, minZ: -1.4, maxZ: 0.6, color: 0x3a2a20 },
+    // Study
+    { id: "desk", kind: "table", minX: 4.4, maxX: 6.2, minZ: -6.8, maxZ: -5.9, color: 0x5a3a22 },
+    { id: "desk-chair", kind: "chair", minX: 5.0, maxX: 5.6, minZ: -5.6, maxZ: -5.0, color: 0x5a3a22 },
+    { id: "bookshelf", kind: "shelf", minX: 7.4, maxX: 7.9, minZ: -6.6, maxZ: -4.4, color: 0x4a3020 },
+    { id: "study-shelf", kind: "shelf", minX: 2.3, maxX: 3.6, minZ: -6.9, maxZ: -6.4, color: 0x4a3020 },
+    // Kitchen
+    { id: "counter-east", kind: "counter", minX: -8.0, maxX: -7.1, minZ: -6.6, maxZ: -2.0, color: 0xd8d2c4 },
+    { id: "fridge", kind: "fridge", minX: -8.0, maxX: -7.1, minZ: 3.6, maxZ: 4.6, color: 0xc9d3d6 },
+    { id: "kitchen-table", kind: "table", minX: -5.6, maxX: -4.0, minZ: -0.2, maxZ: 1.2, color: 0x7a5232 },
+    // Back hall
+    { id: "hall-shelf", kind: "dresser", minX: 1.3, maxX: 1.9, minZ: -6.6, maxZ: -5.4, color: 0x6b4528 },
+    // Yard
+    { id: "tree-1", kind: "tree", minX: 8.0, maxX: 9.0, minZ: 9.0, maxZ: 10.0, color: 0x4a3524 },
+    { id: "tree-2", kind: "tree", minX: -9.5, maxX: -8.5, minZ: 10.5, maxZ: 11.5, color: 0x4a3524 },
+    { id: "bush-1", kind: "bush", minX: 3.8, maxX: 5.0, minZ: 5.4, maxZ: 6.4, color: 0x2f4a2a },
+    { id: "mailbox", kind: "box", minX: -2.2, maxX: -1.8, minZ: 14.8, maxZ: 15.2, color: 0x2d3b55 },
+    // Guest bed in the study
+    { id: "bed", kind: "bed", minX: 6.0, maxX: 7.9, minZ: -1.85, maxZ: 0.05, color: 0x8a5a3f },
+  ],
+
+  lamps: [
+    { x: 5.0, y: 2.5, z: 1.5, color: 0xffc98a, intensity: 18, distance: 9 },
+    { x: 5.0, y: 2.5, z: -4.5, color: 0xffbe7a, intensity: 16, distance: 9 },
+    { x: 0, y: 2.5, z: 1.5, color: 0xffd9a0, intensity: 16, distance: 8 },
+    { x: 0, y: 2.5, z: -4.5, color: 0xffbe7a, intensity: 12, distance: 7 },
+    { x: -5.0, y: 2.5, z: -1.0, color: 0xffd9a0, intensity: 20, distance: 11 },
+    { x: 0, y: 2.6, z: 6.0, color: 0xffc070, intensity: 10, distance: 7 },
+  ],
+
+  neighbors: [house5Neighbor],
+
+  side: "south",
+
+  cabinets: [
+    // Cupboard in the entryway.
+    { id: "cabinet-entry", name: "Cabinet", minX: 0.4, maxX: 1.8, minZ: 4.3, maxZ: 4.95, face: "-z", color: 0x46566a },
+  ],
+  hideSpots: [
+    { id: "hide-closet", kind: "closet", x: -7.35, z: -0.5, y: 0.1, closetId: "closet-kitchen" },
+    { id: "hide-bed", kind: "under-bed", x: 6.95, z: -0.9, y: 0.07 },
+    { id: "hide-cabinet", kind: "cabinet", x: 1.1, z: 4.62, y: 0.12, cabinetId: "cabinet-entry" },
+  ],
+};

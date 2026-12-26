@@ -153,6 +153,34 @@ export interface WallFrameConfig {
   frameColor?: number;
 }
 
+export type HideSpotKind = "closet" | "under-bed" | "cabinet";
+
+/**
+ * A place the Basement Key can be hidden.
+ * - closet: inside a hiding closet (hide in the closet to reach it)
+ * - under-bed: under a bed with clearance (crouch to reach it)
+ * - cabinet: inside an openable cabinet (open it first)
+ */
+export interface HideSpot extends Vec2 {
+  id: string;
+  kind: HideSpotKind;
+  /** Height of the key above the floor (m). */
+  y?: number;
+  /** Closet id (closet spots). */
+  closetId?: string;
+  /** Cabinet id (cabinet spots). */
+  cabinetId?: string;
+}
+
+/** An openable cabinet / cupboard. Starts closed; its body is solid. */
+export interface Cabinet extends Rect {
+  id: string;
+  name: string;
+  /** Side the swinging door is on. */
+  face: "+x" | "-x" | "+z" | "-z";
+  color?: number;
+}
+
 export interface HouseConfig {
   id: string;
   name: string;
@@ -177,6 +205,12 @@ export interface HouseConfig {
   easterEggs?: EasterEgg[];
   /** Framed pictures on the walls. */
   wallFrames?: WallFrameConfig[];
+  /** Which side of Maple Street this house stands on (default north). South houses face -z. */
+  side?: "north" | "south";
+  /** Openable cabinets. */
+  cabinets?: Cabinet[];
+  /** Places the Basement Key can hide. */
+  hideSpots?: HideSpot[];
   /** Set when this config is a composed neighborhood street. */
   lots?: import("./neighborhood").Lot[];
   street?: import("./neighborhood").StreetLayout;

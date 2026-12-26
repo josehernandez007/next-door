@@ -105,6 +105,7 @@ export function buildCollider(house: HouseConfig): Collider {
     ...house.walls,
     ...house.furniture.filter((f) => f.solid !== false),
     ...house.closets,
+    ...(house.cabinets ?? []),
   ];
   return { rects, bounds: house.bounds };
 }

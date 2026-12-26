@@ -15,10 +15,17 @@ function yawTo(a: Vec2, b: Vec2): number {
 }
 
 describe("walkable neighborhood", () => {
-  it("composes all 3 houses with prefixed ids and no collisions", () => {
-    expect(nb.lots.map((l) => l.address)).toEqual(["14 Maple Lane", "27 Cedar Court", "88 Shadow Hill"]);
-    expect(world.doors.filter((d) => d.id.endsWith(":basement"))).toHaveLength(3);
-    expect(world.neighbors).toHaveLength(4);
+  it("composes all 6 houses with prefixed ids and no collisions", () => {
+    expect(nb.lots.map((l) => l.address)).toEqual([
+      "14 Maple Lane",
+      "27 Cedar Court",
+      "88 Shadow Hill",
+      "9 Willow Bend",
+      "52 Birch Lane",
+      "120 Hollow Oak Drive",
+    ]);
+    expect(world.doors.filter((d) => d.id.endsWith(":basement"))).toHaveLength(6);
+    expect(world.neighbors).toHaveLength(8);
     expect(world.easterEggs).toHaveLength(3);
     expect(world.wallFrames?.some((f) => f.id === "house1:portrait-living" && f.imageUrl === "./art/portrait-frame.jpg")).toBe(true);
     expect(world.wallFrames?.some((f) => f.id === "house2:portrait-entry" && f.imageUrl === "./art/portrait-frame-2.jpg")).toBe(true);
@@ -29,17 +36,21 @@ describe("walkable neighborhood", () => {
   });
 
   it("places lots side by side without overlap and removes front-yard fences", () => {
-    for (let i = 1; i < nb.lots.length; i++) {
-      expect(nb.lots[i].lot.minX).toBeGreaterThan(nb.lots[i - 1].lot.maxX + 2);
+    for (const side of ["north", "south"] as const) {
+      const row = nb.lots.filter((l) => l.side === side);
+      expect(row).toHaveLength(3);
+      for (let i = 1; i < row.length; i++) {
+        expect(row[i].lot.minX).toBeGreaterThan(row[i - 1].lot.maxX + 2);
+      }
     }
     expect(world.walls.some((w) => w.id.includes("fence-front"))).toBe(false);
     expect(world.walls.some((w) => w.id === "house1:fence-west")).toBe(true);
   });
 
   it("adding another house just adds one more lot", () => {
-    const four = buildNeighborhood([...HOUSES, { ...HOUSES[0], id: "house4", address: "5 Oak Way" }]);
-    expect(four.lots).toHaveLength(4);
-    expect(four.lots[3].lot.minX).toBeGreaterThan(four.lots[2].lot.maxX);
+    const seven = buildNeighborhood([...HOUSES, { ...HOUSES[0], id: "house7", address: "5 Oak Way" }]);
+    expect(seven.lots).toHaveLength(7);
+    expect(seven.lots[3].lot.minX).toBeGreaterThan(seven.lots[2].lot.maxX);
   });
 
   it("has open front access from the street to every front door", () => {
@@ -65,9 +76,9 @@ describe("walkable neighborhood", () => {
     expect(game.pos.z).toBeGreaterThan(nb.street.farSidewalkEndZ);
   });
 
-  it("spawns on the sidewalk facing the houses, with zones for the HUD", () => {
-    expect(world.spawn.z).toBeGreaterThan(nb.street.frontZ);
-    expect(world.spawn.z).toBeLessThan(nb.street.sidewalkEndZ);
+  it("spawns in the middle of the road looking along the street, with zones for the HUD", () => {
+    expect(world.spawn.z).toBeGreaterThan(nb.street.roadStartZ);
+    expect(world.spawn.z).toBeLessThan(nb.street.roadEndZ);
     expect(zoneAt(nb.lots, world.spawn)).toBeNull();
     for (const lot of nb.lots) {
       const yard = { x: (lot.lot.minX + lot.lot.maxX) / 2, z: lot.lot.maxZ - 3 };
@@ -114,7 +125,7 @@ describe("single random key and winning", () => {
   }
 
   it("hides the single key in exactly one house, chosen deterministically by index", () => {
-    for (const idx of [0, 1, 2]) {
+    for (const idx of [0, 1, 2, 3, 4, 5]) {
       const game = new Game(world, idx);
       const active = game.activeItems.filter((i) => i.kind === "key");
       expect(active).toHaveLength(1);
@@ -123,12 +134,34 @@ describe("single random key and winning", () => {
     }
     expect(pickKeyHouseIndex(3, 4)).toBe(1);
     expect(pickKeyHouseIndex(3, undefined, () => 0.99)).toBe(2);
-    // A key that isn't placed this run can't be picked up.
+    // Only one key exists per run: the run key is the only active key item.
     const game = new Game(world, 2);
-    const k1 = world.items!.find((i) => i.id === "house1:basement-key")!;
-    face(game, { x: k1.x, z: k1.z + 1.1 }, k1);
-    expect(game.findTarget()?.type).not.toBe("item");
+    expect(game.runKey!.id).toBe("house3:basement-key");
+    expect(game.activeItems.map((i) => i.id)).toEqual(["house3:basement-key"]);
   });
+
+  /** Get the player to wherever the hidden key can be reached this run. */
+  function revealKey(game: Game) {
+    const key = game.runKey!;
+    const spot = game.keySpot!;
+    if (spot.kind === "closet") {
+      const c = world.closets.find((x) => x.id === spot.closetId)!;
+      game.hideIn(c);
+      return;
+    }
+    if (spot.kind === "cabinet") {
+      const cab = game.cabinetState(spot.cabinetId)!;
+      cab.open = 1;
+      cab.target = 1;
+    }
+    if (spot.kind === "under-bed") game.crouching = true;
+    // Stand on the side the spot opens toward and look at the key.
+    const cab = spot.kind === "cabinet" ? game.cabinetState(spot.cabinetId)!.cabinet : null;
+    const from = cab
+      ? { x: cab.face === "+x" ? key.x + 1.2 : cab.face === "-x" ? key.x - 1.2 : key.x, z: cab.face === "+z" ? key.z + 1.2 : cab.face === "-z" ? key.z - 1.2 : key.z }
+      : { x: key.x, z: key.z + (spot.z > 0 ? -1.1 : 1.1) };
+    face(game, from, key);
+  }
 
   it("the key unlocks any basement and wins right away; reset picks a new run", () => {
     const game = new Game(world, 0);
@@ -138,11 +171,11 @@ describe("single random key and winning", () => {
     expect(game.doors.find((d) => d.door.id === "house3:basement")!.door.locked).toBe(true);
     expect(game.won).toBe(false);
 
-    const key = game.runKey!;
-    face(game, { x: key.x, z: key.z + 1.1 }, key);
+    revealKey(game);
     expect(game.promptFor(game.findTarget())).toBe("Pick up Basement Key");
     game.interact();
     expect(game.hasKey).toBe(true);
+    if (game.hiddenIn) game.exitCloset();
 
     // House #1's key opens House #3's basement and wins.
     face(game, { x: b3.x, z: b3.z + 1.1 }, b3);

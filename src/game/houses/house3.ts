@@ -225,6 +225,8 @@ export const house3: HouseConfig = {
     { id: "bush-1", kind: "bush", minX: -6.0, maxX: -4.8, minZ: 4.5, maxZ: 5.5, color: 0x243a22 },
     { id: "bush-2", kind: "bush", minX: 4.8, maxX: 6.0, minZ: 4.5, maxZ: 5.5, color: 0x243a22 },
     { id: "mailbox", kind: "box", minX: 2.0, maxX: 2.4, minZ: 16.8, maxZ: 17.2, color: 0x2d3b55 },
+    // Guest bed in the library
+    { id: "bed", kind: "bed", minX: -6.0, maxX: -3.9, minZ: -10.6, maxZ: -8.0, color: 0x5a2a3a },
   ],
 
   lamps: [
@@ -261,5 +263,15 @@ export const house3: HouseConfig = {
   easterEggs: [
     // Framed nod to Gravewatch, hanging in the library.
     { id: "gravewatch-photo", kind: "photo", name: "Gravewatch Photo", x: -7.4, z: -10.3, y: 1.55 },
+  ],
+
+  cabinets: [
+    // Cupboard in the grand hall.
+    { id: "cabinet-hall", name: "Cabinet", minX: 8.8, maxX: 10.4, minZ: 3.25, maxZ: 3.9, face: "-z", color: 0x4a3020 },
+  ],
+  hideSpots: [
+    { id: "hide-closet", kind: "closet", x: -10.35, z: -6.0, y: 0.1, closetId: "closet-library" },
+    { id: "hide-bed", kind: "under-bed", x: -4.95, z: -9.3, y: 0.07 },
+    { id: "hide-cabinet", kind: "cabinet", x: 9.6, z: 3.57, y: 0.12, cabinetId: "cabinet-hall" },
   ],
 };
