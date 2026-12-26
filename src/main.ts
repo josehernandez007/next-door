@@ -60,9 +60,34 @@ const lots = neighborhood.lots;
 const problems = validateHouse(house);
 if (problems.length) console.warn("House data problems:", problems);
 const keyParam = params.get("key");
-const game = new Game(house, keyParam !== null ? Number(keyParam) : undefined);
+const spotParam = params.get("spot") ?? undefined;
+
+// The house that hid the key on the previous run, so the next run picks a different one.
+const LAST_KEY_HOUSE = "next-door-last-key-house";
+let lastKeyHouseMemory: string | null = null;
+function loadLastKeyHouse(): string | null {
+  try {
+    return localStorage.getItem(LAST_KEY_HOUSE) ?? lastKeyHouseMemory;
+  } catch {
+    return lastKeyHouseMemory;
+  }
+}
+function saveLastKeyHouse(id: string | null) {
+  lastKeyHouseMemory = id;
+  try {
+    if (id) localStorage.setItem(LAST_KEY_HOUSE, id);
+  } catch {
+    /* storage unavailable: the in-memory value still works until reload */
+  }
+}
+const game = new Game(house, keyParam !== null ? Number(keyParam) : undefined, {
+  lastKeyHouseId: loadLastKeyHouse(),
+  spotKind: spotParam,
+});
+saveLastKeyHouse(game.keyHouseId);
 for (const e of house.easterEggs ?? []) if (eggSaved(e.id)) game.eggsFound.add(e.id);
-const world = buildWorld(house, game.doors);
+const world = buildWorld(house, game.doors, game.cabinets);
+world.setKey(game.runKey);
 // Every neighbor in the house updates, animates, and chases on its own.
 const neighbors = (house.neighbors ?? []).map((config) => {
   const ai = new NeighborAI(config, house, game.collider, game.doors);
@@ -90,7 +115,7 @@ function eggsLine(): string {
   return "Easter Eggs: " + eggsFoundCount() + "/" + (house.easterEggs?.length ?? 0);
 }
 function progressLine(): string {
-  return "1 of " + lots.length + " houses hides the key · Find it and unlock a basement · " + eggsLine();
+  return "1 of " + lots.length + " houses hides the key · Search closets, under beds, and cabinets · Unlock a basement · " + eggsLine();
 }
 
 // ---------- HUD ----------
@@ -172,6 +197,8 @@ function setOverlayMode(paused: boolean) {
 
 function resetRun() {
   game.reset();
+  saveLastKeyHouse(game.keyHouseId);
+  world.setKey(game.runKey);
   for (const n of neighbors) n.ai.reset();
   caughtShown = false;
   wonShown = false;
@@ -447,7 +474,7 @@ function frame(now: number) {
   }
 
   const bob = Math.sin(bobPhase) * 0.035 * bobAmount;
-  camera.position.set(game.pos.x, game.eyeHeight + bob, game.pos.z);
+  camera.position.set(game.pos.x, (params.get("eye") ? Number(params.get("eye")) : game.eyeHeight) + bob, game.pos.z);
   camera.rotation.set(0, 0, 0);
   camera.rotateY(game.yaw);
   camera.rotateX(pitch);
@@ -468,7 +495,7 @@ function frame(now: number) {
   }
   if (isTouch && target) {
     interactBtn.textContent =
-      target.type === "closet" ? (target.action === "exit" ? "Leave" : "Hide") : target.type === "item" ? "Pick up" : "Interact";
+      target.type === "closet" ? (target.action === "exit" ? "Leave" : "Hide") : target.type === "item" ? "Pick up" : target.type === "cabinet" ? (target.cabinet.target === 1 ? "Close" : "Open") : "Interact";
   }
   const hidden = !!game.hiddenIn;
   hiddenBadge.hidden = !hidden;
@@ -513,8 +540,9 @@ function frame(now: number) {
   hiddenProps.clear();
   for (const id of game.inventory) hiddenProps.add(id);
   for (const item of house.items ?? []) if (item.kind === "key" && !game.activeItems.includes(item)) hiddenProps.add(item.id);
+  if (game.runKey && (!game.keyVisible() || game.inventory.has(game.runKey.id))) hiddenProps.add(game.runKey.id);
   for (const id of game.eggsFound) hiddenProps.add(id);
-  world.update(game.doors, now / 1000, hiddenProps);
+  world.update(game.doors, now / 1000, hiddenProps, game.cabinets);
   renderer.render(world.scene, camera);
 }
 setOverlayMode(false);
@@ -527,6 +555,18 @@ if (params.get("shot") === "1") {
   touchButtons.hidden = !isTouch;
 }
 
+if (params.get("pitch")) pitch = Number(params.get("pitch"));
+if (params.get("crouch") === "1") {
+  game.crouching = true;
+  game.eyeHeight = 1.0;
+}
+if (params.get("eye")) game.eyeHeight = Number(params.get("eye"));
+if (params.get("opencab") === "1") {
+  for (const c of game.cabinets) {
+    c.open = 1;
+    c.target = 1;
+  }
+}
 if (params.get("px") && params.get("pz")) {
   game.pos = { x: Number(params.get("px")), z: Number(params.get("pz")) };
   if (params.get("yaw")) game.yaw = Number(params.get("yaw"));
@@ -539,6 +579,9 @@ if (params.get("px") && params.get("pz")) {
     zone: titleTag.textContent,
     cleared: [...game.cleared],
     keyHouse: game.keyHouseId,
+    keySpot: game.keySpot ? { id: game.keySpot.id, kind: game.keySpot.kind, x: game.keySpot.x, z: game.keySpot.z } : null,
+    keyPos: game.runKey ? { x: game.runKey.x, z: game.runKey.z } : null,
+    cabinets: game.cabinets.map((c) => ({ id: c.cabinet.id, open: c.open, target: c.target })),
     keys: [...game.inventory],
     x: game.pos.x,
     z: game.pos.z,

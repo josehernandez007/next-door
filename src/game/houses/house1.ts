@@ -240,4 +240,14 @@ export const house1: HouseConfig = {
     // Golden Rubber Duck tucked in the back corner of the kitchen.
     { id: "golden-duck", kind: "duck", name: "Golden Rubber Duck", x: 5.6, z: -0.55, y: 0 },
   ],
+
+  cabinets: [
+    // Kitchen cupboard against the front wall.
+    { id: "cabinet-kitchen", name: "Cabinet", minX: 1.2, maxX: 2.6, minZ: 4.3, maxZ: 4.95, face: "-z", color: 0x7a5232 },
+  ],
+  hideSpots: [
+    { id: "hide-closet", kind: "closet", x: 6.35, z: -4.9, y: 0.1, closetId: "closet-bedroom" },
+    { id: "hide-bed", kind: "under-bed", x: -5.7, z: -4.5, y: 0.07 },
+    { id: "hide-cabinet", kind: "cabinet", x: 1.9, z: 4.62, y: 0.12, cabinetId: "cabinet-kitchen" },
+  ],
 };

@@ -1,9 +1,13 @@
 import * as THREE from "three";
 import { AXIS_DIR } from "./game/collision";
 import type { DoorState } from "./game/player";
-import type { Door, Furniture, HouseConfig, Lamp, Rect, WallFrameConfig } from "./game/houses/types";
+import type { Cabinet, Closet, Door, Furniture, HouseConfig, ItemSpawn, Lamp, Rect, WallFrameConfig } from "./game/houses/types";
+import type { CabinetState } from "./game/player";
 
 export const WALL_HEIGHT = 2.8;
+
+/** Gap under every bed (m), enough to tuck the key and see it while crouching. */
+export const BED_CLEARANCE = 0.34;
 
 const FLOOR_COLORS: Record<string, number> = {
   wood: 0x8a5e3a,
@@ -48,7 +52,9 @@ export interface DoorView {
 export interface World {
   scene: THREE.Scene;
   doors: DoorView[];
-  update(doors: DoorState[], time?: number, hiddenIds?: Set<string>): void;
+  /** Move the run's key (it hides in a different spot every run). */
+  setKey(item: ItemSpawn | null): void;
+  update(doors: DoorState[], time?: number, hiddenIds?: Set<string>, cabinets?: CabinetState[]): void;
 }
 
 interface Prop {
@@ -65,7 +71,8 @@ function glow(color: number, emissive: number, intensity = 0.8): THREE.MeshStand
 /** Floating brass Basement Key. */
 function keyProp(): THREE.Group {
   const g = new THREE.Group();
-  const brass = glow(0xf2c14e, 0xb8860b, 0.7);
+  // Unlit brass so the key still glints in dark hiding spots (under beds, inside closets).
+  const brass = new THREE.MeshBasicMaterial({ color: 0xffd766 });
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.022, 8, 16), brass);
   ring.position.x = -0.13;
   const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.035, 0.035), brass);
@@ -133,7 +140,10 @@ function addFurniture(scene: THREE.Scene, f: Furniture): void {
         scene.add(box(0.06, 0.44, 0.06, c, cx + sx * (w / 2 - 0.05), 0.22, cz + sz * (d / 2 - 0.05)));
       break;
     case "bed":
-      scene.add(rectBox(f, 0.35, 0, 0x4a3424));
+      // Raised on legs so there is real clearance underneath (a key can hide there).
+      scene.add(rectBox(f, 0.2, BED_CLEARANCE, 0x4a3424));
+      for (const sx of [-1, 1]) for (const sz of [-1, 1])
+        scene.add(box(0.1, BED_CLEARANCE, 0.1, 0x3a2818, cx + sx * (w / 2 - 0.08), BED_CLEARANCE / 2, cz + sz * (d / 2 - 0.08)));
       scene.add(box(w - 0.1, 0.2, d - 0.1, 0xe8e2d6, cx, 0.45, cz));
       scene.add(box(w - 0.1, 0.12, d * 0.6, c, cx, 0.6, cz + d * 0.18));
       scene.add(box(w * 0.7, 0.12, 0.4, 0xf4f0e8, cx, 0.6, f.minZ + 0.35));
@@ -184,6 +194,107 @@ function addFurniture(scene: THREE.Scene, f: Furniture): void {
       scene.add(rectBox(f, f.height ?? 1.1, 0, c));
       scene.add(box(0.08, 0.6, 0.08, 0x555555, cx, 0.3, cz));
   }
+}
+
+function addCloset(scene: THREE.Scene, c: Closet): void {
+  const w = c.maxX - c.minX;
+  const d = c.maxZ - c.minZ;
+  const cx = (c.minX + c.maxX) / 2;
+  const cz = (c.minZ + c.maxZ) / 2;
+  const facesPlusX = c.exit.x > cx;
+  const wood = 0x5a3a22;
+  const t = 0.06;
+  const H = 2.3;
+  // Back, sides, top, bottom: hollow interior.
+  const backX = facesPlusX ? c.minX + t / 2 : c.maxX - t / 2;
+  scene.add(box(t, H, d, wood, backX, H / 2, cz));
+  scene.add(box(w, H, t, wood, cx, H / 2, c.minZ + t / 2));
+  scene.add(box(w, H, t, wood, cx, H / 2, c.maxZ - t / 2));
+  scene.add(box(w, t, d, wood, cx, H - t / 2, cz));
+  scene.add(box(w, 0.04, d, 0x3a2414, cx, 0.02, cz));
+  // Dark inside back so the interior reads as a hiding place.
+  scene.add(box(0.01, H - 0.1, d - 0.12, 0x1c120a, backX + (facesPlusX ? t / 2 + 0.006 : -t / 2 - 0.006), H / 2, cz));
+  // Louvered door, hinged at one side and left ajar (swung ~60 degrees open).
+  const fx = facesPlusX ? c.maxX : c.minX;
+  const door = new THREE.Group();
+  door.position.set(fx, 0, c.minZ);
+  const sign = facesPlusX ? 1 : -1;
+  door.rotation.y = sign * 1.05;
+  const panel = new THREE.Group();
+  const n = 6;
+  panel.add(box(0.03, 2.05, d - 0.04, 0x4a2e1a, 0, 1.1, d / 2));
+  for (let i = 0; i < n; i++) {
+    const z = 0.12 + ((d - 0.24) * i) / (n - 1);
+    panel.add(box(0.045, 0.05, 0.0, 0x2a1a0e, sign * 0.005, 1.1, z));
+  }
+  panel.add(box(0.05, 0.05, 0.12, 0xd9c27a, sign * 0.03, 1.1, d - 0.15));
+  door.add(panel);
+  scene.add(door);
+}
+
+interface CabinetView {
+  state: CabinetState;
+  pivot: THREE.Group;
+  baseRot: number;
+  sign: number;
+}
+
+/** Cabinet: hollow wooden cupboard with a swinging door (starts closed). */
+function addCabinet(scene: THREE.Scene, st: CabinetState): CabinetView {
+  const c: Cabinet = st.cabinet;
+  const w = c.maxX - c.minX;
+  const d = c.maxZ - c.minZ;
+  const cx = (c.minX + c.maxX) / 2;
+  const cz = (c.minZ + c.maxZ) / 2;
+  const col = c.color ?? 0x6b4528;
+  const H = 1.05;
+  const t = 0.04;
+  const alongX = c.face === "+z" || c.face === "-z"; // door spans x
+  // Body panels leaving the front open.
+  scene.add(box(w, t, d, col, cx, t / 2, cz));
+  scene.add(box(w, t, d, col, cx, H - t / 2, cz));
+  if (alongX) {
+    scene.add(box(t, H, d, col, c.minX + t / 2, H / 2, cz));
+    scene.add(box(t, H, d, col, c.maxX - t / 2, H / 2, cz));
+    const bz = c.face === "-z" ? c.maxZ - t / 2 : c.minZ + t / 2;
+    scene.add(box(w, H, t, 0x241a12, cx, H / 2, bz));
+    // middle shelf
+    scene.add(box(w - 2 * t, 0.025, d - 2 * t, col, cx, H * 0.55, cz));
+  } else {
+    scene.add(box(w, H, t, col, cx, H / 2, c.minZ + t / 2));
+    scene.add(box(w, H, t, col, cx, H / 2, c.maxZ - t / 2));
+    const bx = c.face === "-x" ? c.maxX - t / 2 : c.minX + t / 2;
+    scene.add(box(t, H, d, 0x241a12, bx, H / 2, cz));
+    scene.add(box(w - 2 * t, 0.025, d - 2 * t, col, cx, H * 0.55, cz));
+  }
+  // Door hinged on one edge of the front face.
+  const pivot = new THREE.Group();
+  const dt = 0.035;
+  let baseRot: number;
+  let sign: number;
+  if (alongX) {
+    const fz = c.face === "-z" ? c.minZ - dt / 2 : c.maxZ + dt / 2;
+    pivot.position.set(c.minX, 0, fz);
+    const doorW = w;
+    pivot.add(box(doorW, H - 0.04, dt, col, doorW / 2, H / 2, 0));
+    pivot.add(box(doorW - 0.16, H - 0.24, 0.01, 0x000000, doorW / 2, H / 2, c.face === "-z" ? -dt / 2 - 0.004 : dt / 2 + 0.004));
+    (pivot.children[1] as THREE.Mesh).material = new THREE.MeshStandardMaterial({ color: col, roughness: 0.7 });
+    pivot.add(box(0.04, 0.12, 0.04, 0xd9c27a, doorW - 0.12, H / 2, c.face === "-z" ? -dt : dt));
+    baseRot = 0;
+    sign = c.face === "-z" ? -1 : 1;
+  } else {
+    const fx = c.face === "-x" ? c.minX - dt / 2 : c.maxX + dt / 2;
+    pivot.position.set(fx, 0, c.minZ);
+    pivot.rotation.y = Math.PI / 2;
+    baseRot = Math.PI / 2;
+    const doorW = d;
+    pivot.add(box(doorW, H - 0.04, dt, col, doorW / 2, H / 2, 0));
+    pivot.add(box(0.04, 0.12, 0.04, 0xd9c27a, doorW - 0.12, H / 2, c.face === "-x" ? -dt : dt));
+    sign = c.face === "-x" ? 1 : -1;
+  }
+  pivot.name = "cabinet:" + c.id;
+  scene.add(pivot);
+  return { state: st, pivot, baseRot, sign };
 }
 
 function doorPivot(door: Door): THREE.Group {
@@ -264,7 +375,7 @@ function wallFrame(f: WallFrameConfig): THREE.Group {
   return g;
 }
 
-export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
+export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: CabinetState[] = []): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1d36);
   scene.fog = house.lots ? new THREE.Fog(0x1f2138, 40, 150) : new THREE.Fog(0x1f2138, 22, 60);
@@ -317,26 +428,43 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
   }
   // Walkway from the gate to the porch
   // Each house (lot) gets its own walkway, steps, and roof.
-  const groups: { rooms: typeof house.rooms; doors: Door[]; frontZ: number; houseId: string }[] = house.lots
+  const groups: { rooms: typeof house.rooms; doors: Door[]; frontZ: number; houseId: string; south: boolean }[] = house.lots
     ? house.lots.map((lot) => ({
         rooms: house.rooms.filter((r) => {
           const cx = (r.minX + r.maxX) / 2;
-          return cx >= lot.lot.minX && cx <= lot.lot.maxX;
+          const cz = (r.minZ + r.maxZ) / 2;
+          // Lots on opposite sides of the street share x ranges, so also match z.
+          return cx >= lot.lot.minX && cx <= lot.lot.maxX && cz >= lot.lot.minZ - 0.5 && cz <= lot.lot.maxZ + 0.5;
         }),
-        doors: house.doors.filter((d) => d.hinge.x >= lot.lot.minX - 1 && d.hinge.x <= lot.lot.maxX + 1),
+        doors: house.doors.filter(
+          (d) =>
+            d.hinge.x >= lot.lot.minX - 1 &&
+            d.hinge.x <= lot.lot.maxX + 1 &&
+            d.hinge.z >= lot.lot.minZ - 1 &&
+            d.hinge.z <= lot.lot.maxZ + 1,
+        ),
         frontZ: lot.lot.maxZ,
         houseId: lot.houseId,
+        south: lot.side === "south",
       }))
-    : [{ rooms: house.rooms, doors: house.doors, frontZ: house.bounds.maxZ, houseId: house.id }];
+    : [{ rooms: house.rooms, doors: house.doors, frontZ: house.bounds.maxZ, houseId: house.id, south: false }];
   for (const g of groups) {
     const porch = g.rooms.find((r) => r.floor === "porch");
     const frontDoor = g.doors.find((d) => d.id === "front" || d.id.endsWith(":front"));
     const pathX = frontDoor ? frontDoor.hinge.x + frontDoor.width / 2 : 0;
-    const porchFront = porch ? porch.maxZ : g.frontZ;
-    const endZ = house.street ? house.street.sidewalkEndZ : g.frontZ;
-    scene.add(box(1.6, 0.03, Math.max(1, endZ - porchFront - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + endZ) / 2));
-    // Porch steps
-    scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront + 0.2));
+    if (g.south) {
+      // Across the street: the porch faces -z, toward the south sidewalk.
+      const porchFront = porch ? porch.minZ : house.street!.southFrontZ;
+      const endZ = house.street!.farSidewalkEndZ;
+      scene.add(box(1.6, 0.03, Math.max(1, porchFront - endZ - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + endZ) / 2));
+      scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront - 0.2));
+    } else {
+      const porchFront = porch ? porch.maxZ : g.frontZ;
+      const endZ = house.street ? house.street.sidewalkEndZ : g.frontZ;
+      scene.add(box(1.6, 0.03, Math.max(1, endZ - porchFront - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + endZ) / 2));
+      // Porch steps
+      scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront + 0.2));
+    }
   }
 
   // Walls and fences
@@ -404,7 +532,8 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     const rcx = (hx0 + hx1) / 2;
     const rcz = (hz0 + hz1) / 2;
     scene.add(box(rw, 0.3, rd, 0x3a2d2a, rcx, WALL_HEIGHT + 0.15, rcz));
-    const roofMat = new THREE.MeshStandardMaterial({ color: g.houseId === "house3" ? 0x2a2430 : 0x3b2c2a, roughness: 0.9 });
+    const ROOF_COLORS: Record<string, number> = { house3: 0x2a2430, house4: 0x4a3a2a, house5: 0x2c3440, house6: 0x3a2420 };
+    const roofMat = new THREE.MeshStandardMaterial({ color: ROOF_COLORS[g.houseId] ?? 0x3b2c2a, roughness: 0.9 });
     const halfD = rd / 2;
     const rise = Math.min(2.4, halfD * 0.34);
     const slope = Math.atan2(rise, halfD);
@@ -472,22 +601,9 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
     }
   }
 
-  // Closets: tall wooden wardrobes with slatted doors
-  for (const c of house.closets) {
-    const w = c.maxX - c.minX;
-    const d = c.maxZ - c.minZ;
-    const cx = (c.minX + c.maxX) / 2;
-    const cz = (c.minZ + c.maxZ) / 2;
-    scene.add(box(w, 2.3, d, 0x5a3a22, cx, 1.15, cz));
-    const facesPlusX = c.exit.x > cx;
-    const fx = facesPlusX ? c.maxX + 0.01 : c.minX - 0.01;
-    const n = 6;
-    for (let i = 0; i < n; i++) {
-      const z = c.minZ + 0.12 + ((d - 0.24) * i) / (n - 1);
-      scene.add(box(0.03, 2.0, 0.06, 0x2a1a0e, fx, 1.15, z));
-    }
-    scene.add(box(0.05, 0.05, 0.18, 0xd9c27a, fx + (facesPlusX ? 0.02 : -0.02), 1.1, cz));
-  }
+  // Closets: tall wooden wardrobes, hollow inside, with louvered doors left ajar
+  // so you can peek in (and see a key hidden on the closet floor).
+  for (const c of house.closets) addCloset(scene, c);
 
   for (const f of house.furniture) addFurniture(scene, f);
 
@@ -515,8 +631,18 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
   // Framed pictures on the walls
   for (const f of house.wallFrames ?? []) scene.add(wallFrame(f));
 
+  const cabinetViews = cabinets.map((c) => addCabinet(scene, c));
+
   // Keys and Easter eggs: small glowing props that bob gently.
   const props: Prop[] = [];
+  let runKeyProp: Prop | null = null;
+  if (house.lots && (house.hideSpots ?? []).length) {
+    const group = keyProp();
+    group.visible = false;
+    scene.add(group);
+    runKeyProp = { id: "run-key", group, baseY: 0.2, spin: true };
+    props.push(runKeyProp);
+  }
   for (const item of house.items ?? []) {
     const group = keyProp();
     const baseY = (item.y ?? 0.8) + 0.22;
@@ -535,7 +661,22 @@ export function buildWorld(house: HouseConfig, doors: DoorState[]): World {
   return {
     scene,
     doors: views,
-    update(states, time = 0, hiddenIds) {
+    setKey(item) {
+      if (!runKeyProp) return;
+      if (!item) {
+        runKeyProp.group.visible = false;
+        runKeyProp.id = "run-key-none";
+        return;
+      }
+      runKeyProp.id = item.id;
+      runKeyProp.baseY = (item.y ?? 0.1) + 0.07;
+      runKeyProp.group.position.set(item.x, runKeyProp.baseY, item.z);
+    },
+    update(states, time = 0, hiddenIds, cabinetStates) {
+      for (const v of cabinetViews) {
+        const s = cabinetStates?.find((x) => x.cabinet.id === v.state.cabinet.id) ?? v.state;
+        v.pivot.rotation.y = v.baseRot + v.sign * s.open * (Math.PI * 0.62);
+      }
       for (const v of views) {
         const s = states.find((x) => x.door.id === v.state.door.id) ?? v.state;
         v.pivot.rotation.y = -s.door.swing * s.open * (Math.PI / 2);
@@ -568,7 +709,7 @@ function addStreet(scene: THREE.Scene, house: HouseConfig): void {
   plane(st.roadStartZ, st.roadEndZ, 0x2b2c31, 0.005);
   const mid = (st.roadStartZ + st.roadEndZ) / 2;
   for (let x = st.minX + 2; x < st.maxX - 2; x += 6) scene.add(box(3, 0.02, 0.18, 0xd8c36a, x + 1.5, 0.012, mid));
-  plane(st.farSidewalkEndZ, st.farSidewalkEndZ + 3.2, 0x24361f, 0.0);
+  if (!(house.lots ?? []).some((l) => l.side === "south")) plane(st.farSidewalkEndZ, st.farSidewalkEndZ + 3.2, 0x24361f, 0.0);
 
   // Streetlamps: emissive globes, plus just two real lights for the whole street.
   const lampZ = st.sidewalkEndZ - 0.35;
@@ -596,9 +737,10 @@ function addStreet(scene: THREE.Scene, house: HouseConfig): void {
     const fd = house.doors.find((d) => d.id === lot.houseId + ":front");
     const px = fd ? fd.hinge.x + fd.width / 2 : lot.frontDoor.x;
     const sx = px + 4.2;
-    const sz = lot.lot.maxZ - 0.6;
-    // Pole sits just behind the board (street side is +z) so it never covers the address.
-    scene.add(box(0.1, 1.5, 0.1, 0x4a3424, sx, 0.75, sz - 0.09));
+    const south = lot.side === "south";
+    const sz = south ? lot.lot.minZ + 0.6 : lot.lot.maxZ - 0.6;
+    // Pole sits just behind the board (away from the street) so it never covers the address.
+    scene.add(box(0.1, 1.5, 0.1, 0x4a3424, sx, 0.75, south ? sz + 0.09 : sz - 0.09));
     const canvas = document.createElement("canvas");
     canvas.width = 256;
     canvas.height = 64;

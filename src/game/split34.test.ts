@@ -20,13 +20,16 @@ function standAndFace(game: Game, pos: Vec2, target: Vec2) {
 }
 
 describe("all houses", () => {
-  it("registers three houses with difficulty, tagline, key, basement door, and Easter egg", () => {
-    expect(HOUSES.map((h) => h.id)).toEqual(["house1", "house2", "house3"]);
-    expect(HOUSES.map((h) => h.difficulty)).toEqual(["Easy", "Medium", "Hard"]);
+  it("registers six houses with difficulty, tagline, key, basement door, and Easter egg", () => {
+    expect(HOUSES.map((h) => h.id)).toEqual(["house1", "house2", "house3", "house4", "house5", "house6"]);
+    expect(HOUSES.map((h) => h.difficulty)).toEqual(["Easy", "Medium", "Hard", "Easy", "Medium", "Hard"]);
     for (const h of HOUSES) {
       expect(h.tagline.length).toBeGreaterThan(0);
-      expect(h.items?.some((i) => i.kind === "key" && i.unlocks === "basement")).toBe(true);
+      expect(h.hideSpots?.length ?? 0).toBeGreaterThanOrEqual(3);
       expect(h.doors.find((d) => d.id === "basement")?.locked).toBe(true);
+    }
+    for (const h of HOUSES.slice(0, 3)) {
+      expect(h.items?.some((i) => i.kind === "key" && i.unlocks === "basement")).toBe(true);
       expect(h.easterEggs).toHaveLength(1);
     }
     expect(getHouse("nope").id).toBe("house1");
@@ -58,7 +61,7 @@ describe("all houses", () => {
     expect(house3.neighbors).toHaveLength(2);
     const outfits = HOUSES.flatMap((h) => h.neighbors ?? []).map((n) => n.outfitColor);
     expect(outfits.every((c) => typeof c === "number")).toBe(true);
-    expect(new Set(outfits).size).toBe(4);
+    expect(new Set(outfits).size).toBe(8);
     expect(house1.neighbors?.[0].name).toBe("Mr. Grump");
     const sprinter = house2.neighbors![0];
     const grump = house1.neighbors![0];
@@ -83,7 +86,7 @@ describe("key, basement door, and win", () => {
     house3: { key: { x: -7.3, z: 2.0 }, door: { x: 0, z: -9.6 }, egg: { x: -7.4, z: -10.3 }, eggFrom: { x: -7.4, z: -8.9 } },
   };
 
-  for (const h of HOUSES) {
+  for (const h of HOUSES.slice(0, 3)) {
     it(h.id + ": locked without key, pick up key, unlock basement, win", () => {
       const s = spots[h.id];
       const game = new Game(h);
@@ -124,6 +127,8 @@ describe("key, basement door, and win", () => {
       expect(basement.door.locked).toBe(true);
     });
 
+  }
+  for (const h of HOUSES.slice(0, 3)) {
     it(h.id + ": finds its Easter egg", () => {
       const s = spots[h.id];
       const game = new Game(h);
