@@ -29,7 +29,7 @@ export const house1Neighbor: NeighborConfig = {
     { x: -2.6, z: 6.2 }, // porch
     { x: -2.6, z: 3.6 }, // back inside
     { x: -3.95, z: -0.2 }, // living -> bedroom doorway
-    { x: -3.6, z: -2.6 }, // bedroom, west side
+    { x: -3.9, z: -2.3 }, // bedroom, just inside the living-room doorway
     { x: -0.2, z: -3.6 }, // bedroom, middle
   ],
 };
@@ -191,7 +191,7 @@ export const house1: HouseConfig = {
     // Living room
     { id: "sofa", kind: "sofa", minX: -6.8, maxX: -6.0, minZ: -0.4, maxZ: 2.0, color: 0x5b6f8a },
     { id: "coffee-table", kind: "table", minX: -5.2, maxX: -4.2, minZ: 0.2, maxZ: 1.4, color: 0x6b4528 },
-    { id: "tv-stand", kind: "tv", minX: -4.4, maxX: -2.4, minZ: -0.8, maxZ: -0.3, color: 0x3a2a20 },
+    { id: "tv-stand", kind: "tv", minX: -2.9, maxX: -1.25, minZ: -0.8, maxZ: -0.3, color: 0x3a2a20 },
     { id: "armchair", kind: "chair", minX: -1.6, maxX: -0.7, minZ: 3.6, maxZ: 4.5, color: 0x7a4b3a },
     // Kitchen
     { id: "counter-east", kind: "counter", minX: 6.1, maxX: 7.0, minZ: -0.6, maxZ: 3.0, color: 0xd8d2c4 },
@@ -209,6 +209,13 @@ export const house1: HouseConfig = {
     { id: "bush-1", kind: "bush", minX: -6.4, maxX: -5.2, minZ: 5.4, maxZ: 6.4, color: 0x2f4a2a },
     { id: "bush-2", kind: "bush", minX: 5.2, maxX: 6.4, minZ: 5.4, maxZ: 6.4, color: 0x2f4a2a },
     { id: "mailbox", kind: "box", minX: 1.8, maxX: 2.2, minZ: 15.8, maxZ: 16.2, color: 0x2d3b55 },
+    // Spooky decor: more lived-in furniture
+    { id: "rug-living", kind: "rug", minX: -5.6, maxX: -3.4, minZ: -0.2, maxZ: 1.8, color: 0x5a2a2a, solid: false },
+    { id: "floorlamp-living", kind: "floorlamp", minX: -0.75, maxX: -0.35, minZ: -0.75, maxZ: -0.35, color: 0x3a2c20 },
+    { id: "clock-bedroom", kind: "clock", minX: 2.6, maxX: 3.2, minZ: -5.95, maxZ: -5.5, color: 0x3e2818 },
+    { id: "nightstand-bed", kind: "nightstand", minX: -4.45, maxX: -3.95, minZ: -5.8, maxZ: -5.3, color: 0x5a3a22 },
+    { id: "armchair-bedroom", kind: "armchair", minX: -6.95, maxX: -6.05, minZ: -2.55, maxZ: -1.65, color: 0x4a3a5a },
+    { id: "rug-bedroom", kind: "rug", minX: -3.6, maxX: -0.6, minZ: -4.6, maxZ: -2.4, color: 0x3a2a4a, solid: false },
   ],
 
   lamps: [

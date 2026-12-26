@@ -3,11 +3,13 @@ import {
   doorObb,
   floorAtElevation,
   moveWithCollision,
+  segmentHitsObb,
+  segmentHitsRect,
   stairElevationAt,
   type Collider,
   type Obb,
 } from "./collision";
-import { FLOOR_HEIGHT, type Cabinet, type Closet, type Door, type EasterEgg, type FloorLevel, type HideSpot, type HouseConfig, type ItemSpawn, type Vec2 } from "./houses/types";
+import { FLOOR_HEIGHT, type Cabinet, type Room, type Closet, type Door, type EasterEgg, type FloorLevel, type HideSpot, type HouseConfig, type ItemSpawn, type Vec2 } from "./houses/types";
 
 export const EYE_STAND = 1.65;
 export const EYE_CROUCH = 1.0;
@@ -407,6 +409,81 @@ export class Game {
     this.elevation = stairElevationAt(this.pos, this.house.stairs, this.elevation);
   }
 
+
+  /** Interior rooms (not yards or porches) on a story level. */
+  private interiorRooms(level: FloorLevel): Room[] {
+    return this.house.rooms.filter((r) => (r.level ?? 0) === level && r.floor !== "grass" && r.floor !== "porch");
+  }
+
+  /** True if p is inside one of the given house's interior rooms on this level. */
+  private insideHouse(p: Vec2, level: FloorLevel, houseId: string | null): boolean {
+    const rooms = this.interiorRooms(level);
+    const m = 0.12; // allow standing in a doorway / against the inside of a wall
+    return rooms.some(
+      (r) =>
+        (houseId === null || !this.house.lots || r.id.startsWith(houseId + ":")) &&
+        p.x >= r.minX - m &&
+        p.x <= r.maxX + m &&
+        p.z >= r.minZ - m &&
+        p.z <= r.maxZ + m,
+    );
+  }
+
+  /**
+   * Can the player reach an interaction point?
+   * - same floor (callers already filter by level)
+   - no solid wall / fence / closed door panel between the player and the point
+   - for indoor things (closets, cabinets, keys, eggs): the player must be
+   *   standing inside the same house, not outside an exterior wall.
+   */
+  private canReach(point: Vec2, level: FloorLevel, indoor: boolean, ignoreDoor?: Door): boolean {
+    if (indoor) {
+      const owner = this.house.lots ? this.ownerHouse(point, level) : null;
+      if (this.house.lots && owner === null) {
+        // Point isn't in any interior room: fall back to "player is indoors somewhere".
+        if (!this.insideHouse(this.pos, level, null)) return false;
+      } else if (!this.insideHouse(this.pos, level, owner)) return false;
+    }
+    // Trim the segment ends so touching the target's own wall/door doesn't count.
+    const dx = point.x - this.pos.x;
+    const dz = point.z - this.pos.z;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.2) return true;
+    const trim = Math.min(0.12, len * 0.25) / len;
+    const a = { x: this.pos.x + dx * trim, z: this.pos.z + dz * trim };
+    const b = { x: point.x - dx * trim, z: point.z - dz * trim };
+    for (const w of this.house.walls) {
+      if ((w.level ?? 0) !== level || w.kind === "low") continue;
+      if (segmentHitsRect(a, b, w)) return false;
+    }
+    for (const d of this.doors) {
+      if ((d.door.level ?? 0) !== level || d.door === ignoreDoor) continue;
+      if (d.open > 0.6) continue; // open doors don't block
+      if (segmentHitsObb(a, b, doorObb(d.door, d.open))) return false;
+    }
+    return true;
+  }
+
+  /** Which house's interior contains this point (neighborhood), if any. */
+  private ownerHouse(point: Vec2, level: FloorLevel): string | null {
+    for (const r of this.interiorRooms(level)) {
+      if (point.x >= r.minX - 0.3 && point.x <= r.maxX + 0.3 && point.z >= r.minZ - 0.3 && point.z <= r.maxZ + 0.3) return r.id.split(":")[0];
+    }
+    // Closets are inside rooms; fall back to the nearest interior room.
+    let best: string | null = null;
+    let bestD = 1.5;
+    for (const r of this.interiorRooms(level)) {
+      const cx = Math.max(r.minX, Math.min(point.x, r.maxX));
+      const cz = Math.max(r.minZ, Math.min(point.z, r.maxZ));
+      const d = Math.hypot(point.x - cx, point.z - cz);
+      if (d < bestD) {
+        bestD = d;
+        best = r.id.split(":")[0];
+      }
+    }
+    return best;
+  }
+
   /** What the player is aiming at within reach, if anything. */
   findTarget(): InteractTarget | null {
     if (this.hiddenIn) {
@@ -420,13 +497,16 @@ export class Game {
     let best: InteractTarget | null = null;
     let bestScore = Infinity;
 
-    const consider = (point: Vec2, target: InteractTarget, range: number) => {
+    const lv = this.floor;
+    const consider = (point: Vec2, target: InteractTarget, range: number, indoor = true, ignoreDoor?: Door) => {
       const vx = point.x - this.pos.x;
       const vz = point.z - this.pos.z;
       const dist = Math.hypot(vx, vz);
       if (dist > range || dist < 1e-6) return;
       const dot = (vx / dist) * f.x + (vz / dist) * f.z;
       if (dot < 0.55) return; // must be looking roughly at it
+      // Can't reach through walls, closed doors, or from outside the house.
+      if (!this.canReach(point, lv, indoor, ignoreDoor)) return;
       const score = dist + (1 - dot) * 2;
       if (score < bestScore) {
         bestScore = score;
@@ -434,13 +514,12 @@ export class Game {
       }
     };
 
-    const lv = this.floor;
     for (const d of this.doors) {
       if ((d.door.level ?? 0) !== lv) continue;
       const closed = doorObb(d.door, 0);
       const now = doorObb(d.door, d.open);
-      consider({ x: closed.cx, z: closed.cz }, { type: "door", door: d }, INTERACT_RANGE);
-      consider({ x: now.cx, z: now.cz }, { type: "door", door: d }, INTERACT_RANGE);
+      consider({ x: closed.cx, z: closed.cz }, { type: "door", door: d }, INTERACT_RANGE, false, d.door);
+      consider({ x: now.cx, z: now.cz }, { type: "door", door: d }, INTERACT_RANGE, false, d.door);
     }
     for (const c of this.house.closets) {
       if ((c.level ?? 0) !== lv) continue;

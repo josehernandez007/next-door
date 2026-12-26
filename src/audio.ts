@@ -37,7 +37,10 @@ export type SfxName =
   | "egg"
   | "unlock"
   | "life-lost"
-  | "game-over";
+  | "game-over"
+  | "scare-shadow"
+  | "scare-flicker"
+  | "scare-slam";
 
 export interface ChaseAudioSnapshot {
   mode: ChaseMode;
@@ -718,6 +721,42 @@ export class ChaseAudio {
     this.tone(t, 220, 1.6, 0.2, "sawtooth", 55);
     this.tone(t, 233.08, 1.6, 0.14, "sawtooth", 58);
     this.tone(t + 0.1, 55, 1.5, 0.4, "sine", 30);
+  }
+
+  /** Shadow figure: a sharp breathy whisper plus a shrieking violin sting. */
+  scareShadow(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("scare-shadow");
+    const t = ctx.currentTime + 0.005;
+    this.burst(t, 0.22, 0.16, 2600, 1.2, "bandpass");
+    this.tone(t + 0.02, 1480, 0.42, 0.12, "sawtooth", 2350);
+    this.tone(t + 0.02, 1568, 0.42, 0.08, "sawtooth", 2217);
+    this.tone(t + 0.3, 90, 0.3, 0.18, "sine", 50);
+  }
+
+  /** Light flicker: an electrical buzz/crackle with a low creak. */
+  scareFlicker(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("scare-flicker");
+    const t = ctx.currentTime + 0.005;
+    for (let i = 0; i < 5; i++) this.burst(t + i * 0.07, 0.035, 0.16, 1800 + i * 400, 4, "bandpass");
+    this.tone(t, 120, 0.4, 0.08, "square", 110);
+    this.tone(t + 0.15, 260, 0.3, 0.04, "sawtooth", 180);
+  }
+
+  /** Spooky slam / knock: hollow wooden knocks and a floorboard creak. */
+  scareSlam(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("scare-slam");
+    const t = ctx.currentTime + 0.005;
+    for (const [dt, v] of [[0, 0.4], [0.22, 0.34], [0.4, 0.42]] as const) {
+      this.tone(t + dt, 150, 0.12, v, "sine", 70);
+      this.burst(t + dt, 0.04, 0.22, 900, 1.5, "lowpass");
+    }
+    this.tone(t + 0.55, 300, 0.5, 0.05, "sawtooth", 420);
   }
 
   snapshot(): ChaseAudioSnapshot {

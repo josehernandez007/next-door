@@ -9,6 +9,7 @@ import { Game, START_LIVES, type SfxEvent } from "./game/player";
 import { NeighborAI } from "./game/neighbors/neighborAi";
 import { buildNeighbor } from "./game/neighbors/neighborMesh";
 import { ChaseAudio } from "./audio";
+import { JumpScareDirector, SHADOW_SECONDS, interiorRoomAt, type ScareKind } from "./game/jumpScares";
 
 const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const hud = document.getElementById("hud") as HTMLDivElement;
@@ -112,6 +113,117 @@ const neighbors = (house.neighbors ?? []).map((config) => {
   world.scene.add(view.group);
   return { config, ai, view };
 });
+
+// ---------- Minor jump scares ----------
+const scareDirector = new JumpScareDirector();
+const shadowFigure = new THREE.Group();
+{
+  const dark = new THREE.MeshBasicMaterial({ color: 0x030305, transparent: true, opacity: 0.88 });
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.25, 0.28), dark);
+  torso.position.y = 1.05;
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.4, 0.3), dark);
+  head.position.y = 1.88;
+  const skirt = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.7, 7), dark);
+  skirt.position.y = 0.35;
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xe8f0ff });
+  for (const x of [-0.08, 0.08]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.045, 0.02), eyeMat);
+    eye.position.set(x, 1.92, -0.16);
+    shadowFigure.add(eye);
+  }
+  shadowFigure.add(torso, head, skirt);
+  shadowFigure.visible = false;
+  world.scene.add(shadowFigure);
+}
+let shadowTimer = 0;
+let flickerTimer = 0;
+let slamTimer = 0;
+let slamDoor: { pivot: THREE.Group; base: number } | null = null;
+const scareLog: ScareKind[] = [];
+const roomLights: THREE.PointLight[] = [];
+world.scene.traverse((o) => {
+  if ((o as THREE.PointLight).isPointLight) roomLights.push(o as THREE.PointLight);
+});
+const lightBase = new Map<THREE.PointLight, number>(roomLights.map((l) => [l, l.intensity]));
+
+function placeShadow(roomId: string): void {
+  const room = house.rooms.find((r) => r.id === roomId);
+  if (!room) return;
+  const y0 = game.elevation >= FLOOR_HEIGHT * 0.5 ? FLOOR_HEIGHT : 0;
+  // Far end of the room, away from the player, clamped inside the room.
+  const f = game.facing();
+  let bx = game.pos.x + f.x * 5.5;
+  let bz = game.pos.z + f.z * 5.5;
+  bx = Math.max(room.minX + 0.6, Math.min(room.maxX - 0.6, bx));
+  bz = Math.max(room.minZ + 0.6, Math.min(room.maxZ - 0.6, bz));
+  if (Math.hypot(bx - game.pos.x, bz - game.pos.z) < 2.2) {
+    // Room is small: use the farthest corner instead.
+    let best = -1;
+    for (const cx of [room.minX + 0.7, room.maxX - 0.7]) for (const cz of [room.minZ + 0.7, room.maxZ - 0.7]) {
+      const d = Math.hypot(cx - game.pos.x, cz - game.pos.z);
+      if (d > best) {
+        best = d;
+        bx = cx;
+        bz = cz;
+      }
+    }
+  }
+  shadowFigure.position.set(bx, y0, bz);
+  shadowFigure.rotation.y = Math.atan2(-(game.pos.x - bx), -(game.pos.z - bz));
+  shadowFigure.visible = true;
+  shadowTimer = SHADOW_SECONDS;
+}
+
+function triggerScare(kind: ScareKind, roomId: string): void {
+  scareLog.push(kind);
+  if (kind === "shadow") {
+    placeShadow(roomId);
+    chaseAudio.scareShadow();
+  } else if (kind === "flicker") {
+    flickerTimer = 0.7;
+    chaseAudio.scareFlicker();
+  } else {
+    slamTimer = 0.6;
+    // Rattle the nearest interior door on this floor.
+    let best: { pivot: THREE.Group; d: number } | null = null;
+    for (const v of world.doors) {
+      if ((v.state.door.level ?? 0) !== game.floor) continue;
+      const d = Math.hypot(v.state.door.hinge.x - game.pos.x, v.state.door.hinge.z - game.pos.z);
+      if (d < 9 && (!best || d < best.d)) best = { pivot: v.pivot, d };
+    }
+    slamDoor = best ? { pivot: best.pivot, base: best.pivot.rotation.y } : null;
+    chaseAudio.scareSlam();
+  }
+}
+
+function updateScares(dt: number, time: number): void {
+  const ev = scareDirector.update(dt, house, {
+    pos: game.pos,
+    level: game.floor,
+    active: playing && !game.caught && !game.won && !document.hidden,
+    hidden: !!game.hiddenIn,
+  });
+  if (ev) triggerScare(ev.kind, ev.roomId);
+  if (shadowTimer > 0) {
+    shadowTimer -= dt;
+    if (shadowTimer <= 0) shadowFigure.visible = false;
+  }
+  if (flickerTimer > 0) {
+    flickerTimer -= dt;
+    const dip = flickerTimer > 0 && Math.sin(flickerTimer * 70) > -0.2 ? 0.12 : 1;
+    for (const l of roomLights) {
+      if (Math.hypot(l.position.x - game.pos.x, l.position.z - game.pos.z) < 16) l.intensity = (lightBase.get(l) ?? l.intensity) * dip;
+    }
+    if (flickerTimer <= 0) for (const l of roomLights) l.intensity = lightBase.get(l) ?? l.intensity;
+    if (flashlightOn) flashlight.intensity = flickerTimer > 0 && dip < 1 ? 8 : 70;
+  }
+  if (slamTimer > 0) {
+    slamTimer -= dt;
+    if (slamDoor) slamDoor.pivot.rotation.y = slamDoor.base + (slamTimer > 0 ? Math.sin(slamTimer * 60) * 0.06 : 0);
+  }
+  void time;
+}
+
 
 let pitch = 0;
 let bobPhase = 0;
@@ -738,6 +850,7 @@ function frame(now: number) {
   if (game.runKey && (!game.keyVisible() || game.inventory.has(game.runKey.id))) hiddenProps.add(game.runKey.id);
   for (const id of game.eggsFound) hiddenProps.add(id);
   world.update(game.doors, now / 1000, hiddenProps, game.cabinets);
+  updateScares(playing ? dt : 0, now / 1000);
   renderer.render(world.scene, camera);
 }
 setOverlayMode(false);
@@ -797,6 +910,8 @@ if (params.get("px") && params.get("pz")) {
     lives: game.lives,
     gameOver: game.gameOver,
     flashlight: flashlightOn,
+    scares: [...scareLog],
+    shadowVisible: shadowFigure.visible,
     won: game.won,
     hasKey: game.hasKey,
     eggs: [...game.eggsFound],
@@ -809,4 +924,9 @@ if (params.get("px") && params.get("pz")) {
     doors: game.doors.map((d) => ({ id: d.door.id, open: d.open, locked: d.door.locked })),
   }),
   interact: () => game.interact(),
+  scare: (kind: ScareKind) => {
+    const room = interiorRoomAt(house, game.pos, game.floor);
+    triggerScare(kind, room?.id ?? house.rooms[0].id);
+    if (kind === "shadow") shadowTimer = 60; // hold for screenshots
+  },
 };

@@ -196,6 +196,59 @@ function addFurniture(scene: THREE.Scene, f: Furniture): void {
       scene.add(rectBox(f, 1.8, y0, c));
       for (const y of [0.5, 1.0, 1.5]) scene.add(box(w * 0.9, 0.18, 0.1, 0x9a6b3a, cx, y0 + y, f.maxZ + 0.02));
       break;
+    case "rug": {
+      // Flat rug (non-solid) with a lighter border and center medallion.
+      scene.add(rectBox(f, 0.02, y0 + 0.005, c));
+      scene.add(box(Math.max(0.1, w - 0.3), 0.022, Math.max(0.1, d - 0.3), 0x8a6a4a, cx, y0 + 0.012, cz));
+      scene.add(box(Math.max(0.1, w - 0.6), 0.024, Math.max(0.1, d - 0.6), c, cx, y0 + 0.014, cz));
+      break;
+    }
+    case "armchair": {
+      scene.add(box(w, 0.42, d, c, cx, y0 + 0.21, cz));
+      const along = d >= w; // back on the side away from the room
+      if (along) {
+        scene.add(box(0.18, 0.55, d, c, f.minX + 0.09, y0 + 0.68, cz));
+        scene.add(box(w, 0.22, 0.16, c, cx, y0 + 0.53, f.minZ + 0.08));
+        scene.add(box(w, 0.22, 0.16, c, cx, y0 + 0.53, f.maxZ - 0.08));
+      } else {
+        scene.add(box(w, 0.55, 0.18, c, cx, y0 + 0.68, f.minZ + 0.09));
+        scene.add(box(0.16, 0.22, d, c, f.minX + 0.08, y0 + 0.53, cz));
+        scene.add(box(0.16, 0.22, d, c, f.maxX - 0.08, y0 + 0.53, cz));
+      }
+      scene.add(box(w * 0.7, 0.1, d * 0.7, 0x9a8a7a, cx, y0 + 0.46, cz));
+      break;
+    }
+    case "nightstand":
+      scene.add(rectBox(f, 0.62, y0, c));
+      scene.add(box(w * 0.4, 0.04, 0.03, 0xd9c27a, cx, y0 + 0.4, f.maxZ + 0.01));
+      scene.add(box(0.16, 0.26, 0.16, 0xe8d8a8, cx, y0 + 0.76, cz, { emissive: 0x6a5420 }));
+      break;
+    case "clock": {
+      scene.add(rectBox(f, 2.1, y0, c));
+      scene.add(box(w + 0.08, 0.22, d + 0.08, 0x2e1d12, cx, y0 + 2.2, cz));
+      const faceZ = d <= w;
+      const face = new THREE.Mesh(new THREE.CircleGeometry(Math.min(w, d) * 0.36, 14), new THREE.MeshStandardMaterial({ color: 0xe8e0c8, emissive: 0x3a3422, roughness: 0.6 }));
+      if (faceZ) face.position.set(cx, y0 + 1.78, f.maxZ + 0.012);
+      else {
+        face.rotation.y = Math.PI / 2;
+        face.position.set(f.maxX + 0.012, y0 + 1.78, cz);
+      }
+      scene.add(face);
+      scene.add(box(w * 0.5, 0.9, 0.02, 0x1a120c, faceZ ? cx : f.maxX + 0.006, y0 + 1.0, faceZ ? f.maxZ + 0.006 : cz));
+      break;
+    }
+    case "floorlamp": {
+      scene.add(box(0.32, 0.04, 0.32, 0x2a2018, cx, y0 + 0.02, cz));
+      scene.add(box(0.05, 1.5, 0.05, 0x3a2c20, cx, y0 + 0.77, cz));
+      const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 0.32, 8, 1, true), new THREE.MeshStandardMaterial({ color: 0xd8b878, emissive: 0x6a4a1a, roughness: 0.8, side: THREE.DoubleSide }));
+      shade.position.set(cx, y0 + 1.62, cz);
+      scene.add(shade);
+      break;
+    }
+    case "island":
+      scene.add(rectBox(f, 0.88, y0, c));
+      scene.add(box(w + 0.08, 0.06, d + 0.08, 0x3e3a36, cx, y0 + 0.91, cz));
+      break;
     case "tree": {
       scene.add(box(0.35, 2.2, 0.35, c, cx, y0 + 1.1, cz));
       const crown = new THREE.Mesh(

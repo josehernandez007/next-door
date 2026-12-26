@@ -224,6 +224,21 @@ export const house2: HouseConfig = {
     { id: "up-dresser", kind: "dresser", minX: -3.2, maxX: -1.3, minZ: 3.8, maxZ: 4.8, color: 0x5a3a22, level: 1 },
     { id: "up-desk", kind: "table", minX: 5.5, maxX: 7.4, minZ: -1.2, maxZ: 0.4, color: 0x5a3a22, level: 1 },
     { id: "up-shelf", kind: "shelf", minX: 7.3, maxX: 7.9, minZ: -6.4, maxZ: -4.0, color: 0x4a3020, level: 1 },
+    // Spooky decor: more lived-in furniture
+    { id: "rug-living", kind: "rug", minX: -6.4, maxX: -3.4, minZ: 1.9, maxZ: 3.9, color: 0x4a2a3a, solid: false },
+    { id: "armchair-living", kind: "armchair", minX: -7.8, maxX: -6.9, minZ: 2.6, maxZ: 3.5, color: 0x5a3a4a },
+    { id: "floorlamp-living", kind: "floorlamp", minX: -7.8, maxX: -7.4, minZ: 4.45, maxZ: 4.85, color: 0x3a2c20 },
+    { id: "clock-entry", kind: "clock", minX: -1.9, maxX: -1.35, minZ: 0.2, maxZ: 0.8, color: 0x3e2818 },
+    { id: "rug-entry", kind: "rug", minX: -1.2, maxX: 1.2, minZ: 0.2, maxZ: 2.6, color: 0x3a2a2a, solid: false },
+    { id: "chair-kitchen-1", kind: "chair", minX: 3.25, maxX: 3.8, minZ: -6.95, maxZ: -6.35, color: 0x7a5232 },
+    { id: "island-kitchen", kind: "island", minX: 4.25, maxX: 5.25, minZ: 3.05, maxZ: 4.45, color: 0x6a5a4a },
+    { id: "nightstand-study", kind: "nightstand", minX: -7.95, maxX: -7.45, minZ: -3.75, maxZ: -3.25, color: 0x5a3a22 },
+    { id: "up-nightstand", kind: "nightstand", minX: -5.45, maxX: -4.95, minZ: -2.6, maxZ: -2.1, color: 0x5a3a22, level: 1 },
+    { id: "up-armchair", kind: "armchair", minX: -7.8, maxX: -6.9, minZ: 0.4, maxZ: 1.3, color: 0x4a3a5a, level: 1 },
+    { id: "up-rug", kind: "rug", minX: -6.8, maxX: -3.8, minZ: -0.2, maxZ: 2.4, color: 0x3a2a4a, solid: false, level: 1 },
+    { id: "up-clock", kind: "clock", minX: 7.35, maxX: 7.9, minZ: -2.8, maxZ: -2.2, color: 0x3e2818, level: 1 },
+    { id: "up-floorlamp", kind: "floorlamp", minX: 0.2, maxX: 0.6, minZ: 4.3, maxZ: 4.7, color: 0x3a2c20, level: 1 },
+    { id: "up-chair-desk", kind: "chair", minX: 6.1, maxX: 6.7, minZ: -2.0, maxZ: -1.4, color: 0x5a3a22, level: 1 },
   ],
 
   lamps: [

@@ -159,6 +159,18 @@ export const house4: HouseConfig = {
     { id: "tree-w", kind: "tree", minX: -9.5, maxX: -8.5, minZ: 9.0, maxZ: 10.0, color: 0x4a3524 },
     { id: "bush-w", kind: "bush", minX: -4.5, maxX: -3.3, minZ: 5.6, maxZ: 6.6, color: 0x2f4a2a },
     { id: "mailbox", kind: "box", minX: 5.6, maxX: 6.0, minZ: 14.8, maxZ: 15.2, color: 0x4a3524 },
+    // Spooky decor: more lived-in furniture
+    { id: "rug-parlor", kind: "rug", minX: -6.6, maxX: -3.6, minZ: -0.4, maxZ: 1.6, color: 0x4a2a3a, solid: false },
+    { id: "armchair-parlor", kind: "armchair", minX: -2.6, maxX: -1.7, minZ: 3.9, maxZ: 4.8, color: 0x5a3a4a },
+    { id: "floorlamp-parlor", kind: "floorlamp", minX: -7.8, maxX: -7.4, minZ: 3.9, maxZ: 4.3, color: 0x3a2c20 },
+    { id: "clock-parlor", kind: "clock", minX: 0.35, maxX: 0.9, minZ: -0.9, maxZ: -0.3, color: 0x3e2818 },
+    { id: "nightstand-bed", kind: "nightstand", minX: -5.05, maxX: -4.55, minZ: -7.7, maxZ: -7.2, color: 0x5a3a22 },
+    { id: "shelf-bedroom", kind: "shelf", minX: 1.35, maxX: 1.85, minZ: -2.95, maxZ: -1.35, color: 0x4a3020 },
+    { id: "armchair-bedroom", kind: "armchair", minX: -3.6, maxX: -2.7, minZ: -3.2, maxZ: -2.3, color: 0x4a3a5a },
+    { id: "rug-bedroom", kind: "rug", minX: -4.8, maxX: -2.2, minZ: -5.6, maxZ: -3.2, color: 0x3a2a4a, solid: false },
+    { id: "rug-sunroom", kind: "rug", minX: 2.6, maxX: 5.6, minZ: 1.6, maxZ: 3.8, color: 0x3a3a2a, solid: false },
+    { id: "plant-sunroom", kind: "bush", minX: 7.3, maxX: 7.9, minZ: 0.2, maxZ: 0.8, color: 0x2f4a2a },
+    { id: "chair-kitchen-1", kind: "chair", minX: 4.6, maxX: 5.2, minZ: -6.0, maxZ: -5.45, color: 0x7a5232 },
   ],
 
   lamps: [

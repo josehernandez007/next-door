@@ -173,3 +173,48 @@ export function overlapsAny(p: Vec2, collider: Collider, doors: Obb[], radius = 
   for (const d of doors) if (pushOutOfObb(q, radius, d)) return true;
   return false;
 }
+
+/** True if the segment a->b intersects (or touches) an axis-aligned rectangle. */
+export function segmentHitsRect(a: Vec2, b: Vec2, r: Rect): boolean {
+  // Liang–Barsky clipping.
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const checks: [number, number][] = [
+    [-dx, a.x - r.minX],
+    [dx, r.maxX - a.x],
+    [-dz, a.z - r.minZ],
+    [dz, r.maxZ - a.z],
+  ];
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-12) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return true;
+}
+
+/** True if the segment a->b intersects an oriented box. */
+export function segmentHitsObb(a: Vec2, b: Vec2, o: Obb): boolean {
+  const toLocal = (p: Vec2) => {
+    const rx = p.x - o.cx;
+    const rz = p.z - o.cz;
+    return { x: rx * o.dx + rz * o.dz, z: -rx * o.dz + rz * o.dx };
+  };
+  return segmentHitsRect(toLocal(a), toLocal(b), {
+    minX: -o.halfLen,
+    maxX: o.halfLen,
+    minZ: -o.halfThick,
+    maxZ: o.halfThick,
+  });
+}
