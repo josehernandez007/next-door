@@ -4,6 +4,7 @@ import { buildWorld } from "./scene";
 import { HOUSES } from "./game/houses";
 import { STREET_NAME, buildNeighborhood, zoneAt } from "./game/houses/neighborhood";
 import { validateHouse } from "./game/houses/validate";
+import { FLOOR_HEIGHT } from "./game/houses/types";
 import { Game, START_LIVES, type SfxEvent } from "./game/player";
 import { NeighborAI } from "./game/neighbors/neighborAi";
 import { buildNeighbor } from "./game/neighbors/neighborMesh";
@@ -589,7 +590,7 @@ function frame(now: number) {
   }
   if (playing && !game.caught && !game.won) {
     for (const n of neighbors) {
-      n.ai.update(dt, { pos: game.pos, crouching: game.crouching, hidden: !!game.hiddenIn });
+      n.ai.update(dt, { pos: game.pos, crouching: game.crouching, hidden: !!game.hiddenIn, level: game.floor });
     }
     if (neighbors.some((n) => n.ai.state === "caught")) {
       game.caught = true;
@@ -659,7 +660,7 @@ function frame(now: number) {
   }
 
   const bob = Math.sin(bobPhase) * 0.035 * bobAmount;
-  camera.position.set(game.pos.x, (params.get("eye") ? Number(params.get("eye")) : game.eyeHeight) + bob, game.pos.z);
+  camera.position.set(game.pos.x, game.elevation + (params.get("eye") ? Number(params.get("eye")) : game.eyeHeight) + bob, game.pos.z);
   camera.rotation.set(0, 0, 0);
   camera.rotateY(game.yaw);
   camera.rotateX(pitch);
@@ -766,6 +767,8 @@ if (params.get("opencab") === "1") {
 }
 if (params.get("px") && params.get("pz")) {
   game.pos = { x: Number(params.get("px")), z: Number(params.get("pz")) };
+  if (params.get("floor") === "1") game.elevation = FLOOR_HEIGHT;
+  else if (params.get("py")) game.elevation = Number(params.get("py"));
   if (params.get("yaw")) game.yaw = Number(params.get("yaw"));
 }
 
@@ -782,6 +785,8 @@ if (params.get("px") && params.get("pz")) {
     keys: [...game.inventory],
     x: game.pos.x,
     z: game.pos.z,
+    elevation: game.elevation,
+    floor: game.floor,
     yaw: game.yaw,
     playing,
     choosingHouse,

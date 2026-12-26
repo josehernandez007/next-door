@@ -92,6 +92,9 @@ export const house3: HouseConfig = {
   name: "House #3",
   address: "88 Shadow Hill",
   difficulty: "Hard",
+  stories: 2,
+  roofStyle: "mansard",
+  roofColor: 0x2a2430,
   tagline: "Two Neighbors: The Watcher sees far, The Prowler roams the back rooms.",
   bounds: { minX: -15, maxX: 15, minZ: -11, maxZ: 18 },
   spawn: { x: 0, z: 15, yaw: 0 },
@@ -104,6 +107,14 @@ export const house3: HouseConfig = {
     { id: "library", name: "Library", minX: -11, maxX: -3.5, minZ: -11, maxZ: -4, floor: "carpet" },
     { id: "study", name: "Back Study", minX: -3.5, maxX: 3.5, minZ: -11, maxZ: -4, floor: "wood" },
     { id: "kitchen", name: "Kitchen", minX: 3.5, maxX: 11, minZ: -11, maxZ: -4, floor: "tile" },
+    // 2nd Floor (level 1)
+    { id: "up-gallery", name: "Upper Gallery", minX: -3.5, maxX: 11, minZ: -11, maxZ: 4, floor: "wood", level: 1 },
+    { id: "up-master", name: "Master Suite", minX: -11, maxX: -3.5, minZ: -4, maxZ: 4, floor: "carpet", level: 1 },
+    { id: "up-attic", name: "Attic Archive", minX: -11, maxX: -3.5, minZ: -11, maxZ: -4, floor: "wood", level: 1 },
+  ],
+
+  stairs: [
+    { id: "stairs-grand", minX: 9.2, maxX: 10.8, minZ: -3.6, maxZ: 1.2, ascend: "-z", steps: 14, color: 0x5c3a24 },
   ],
 
   walls: [
@@ -147,6 +158,23 @@ export const house3: HouseConfig = {
     { id: "porch-rail-e", kind: "low", minX: 2.9, maxX: 3, minZ: 4.2, maxZ: 6.2, color: 0xd8d0c4 },
     { id: "porch-rail-fa", kind: "low", minX: -3, maxX: -1.1, minZ: 6.1, maxZ: 6.2, color: 0xd8d0c4 },
     { id: "porch-rail-fb", kind: "low", minX: 1.1, maxX: 3, minZ: 6.1, maxZ: 6.2, color: 0xd8d0c4 },
+    // Ground-floor stair guard along west & north edges
+    { id: "stair-guard-w0", kind: "low", minX: 9.08, maxX: 9.2, minZ: -3.6, maxZ: 1.2, color: 0x5c3a24 },
+    { id: "stair-guard-n0", kind: "low", minX: 9.08, maxX: 10.95, minZ: -3.72, maxZ: -3.6, color: 0x5c3a24 },
+
+    // 2nd Floor exterior walls (real see-through windows)
+    { id: "ext2-west", kind: "wall", minX: -11 - T, maxX: -11, minZ: -11 - T, maxZ: 4 + T, color: WALL, level: 1 },
+    { id: "ext2-east", kind: "wall", minX: 11, maxX: 11 + T, minZ: -11 - T, maxZ: 4 + T, color: WALL, level: 1 },
+    { id: "ext2-back", kind: "wall", minX: -11, maxX: 11, minZ: -11 - T, maxZ: -11, color: WALL, level: 1 },
+    { id: "ext2-front", kind: "wall", minX: -11, maxX: 11, minZ: 4, maxZ: 4 + T, color: WALL, level: 1 },
+    // 2nd Floor interior walls separating Master Suite & Attic Archive from Upper Gallery (x = -3.5)
+    { id: "int2-west-a", kind: "wall", minX: -3.5 - T / 2, maxX: -3.5 + T / 2, minZ: -11, maxZ: -8.2, color: WALL, level: 1 },
+    { id: "int2-west-b", kind: "wall", minX: -3.5 - T / 2, maxX: -3.5 + T / 2, minZ: -6.9, maxZ: -1.4, color: WALL, level: 1 },
+    { id: "int2-west-c", kind: "wall", minX: -3.5 - T / 2, maxX: -3.5 + T / 2, minZ: -0.1, maxZ: 4, color: WALL, level: 1 },
+    { id: "int2-mid-w", kind: "wall", minX: -11, maxX: -3.5, minZ: -4 - T / 2, maxZ: -4 + T / 2, color: WALL, level: 1 },
+    // 2nd Floor stairwell guard railings (open north at z = -3.6)
+    { id: "stair-rail-w1", kind: "low", minX: 9.08, maxX: 9.2, minZ: -3.6, maxZ: 1.2, color: 0x5c3a24, level: 1 },
+    { id: "stair-rail-s1", kind: "low", minX: 9.08, maxX: 10.95, minZ: 1.2, maxZ: 1.32, color: 0x5c3a24, level: 1 },
   ],
 
   doors: [
@@ -168,6 +196,8 @@ export const house3: HouseConfig = {
       lockedPrompt: "Basement Door — Locked (Find the key)",
       color: 0x2d3a2d,
     },
+      { id: "up-master-door", name: "Master Suite Door", hinge: { x: -3.5, z: -1.4 }, axis: "+z", width: 1.3, swing: 1, locked: false, color: 0x6b4528, level: 1 },
+    { id: "up-attic-door", name: "Attic Archive Door", hinge: { x: -3.5, z: -8.2 }, axis: "+z", width: 1.3, swing: 1, locked: false, color: 0x6b4528, level: 1 },
   ],
 
   closets: [
@@ -195,12 +225,21 @@ export const house3: HouseConfig = {
       exit: { x: 9.2, z: -9.6 },
       hiddenYaw: Math.PI / 2,
     },
+    {
+      id: "closet-up-master",
+      name: "Upstairs Closet",
+      minX: -10.95, maxX: -9.75, minZ: 1.0, maxZ: 3.0,
+      inside: { x: -10.35, z: 2.0 },
+      exit: { x: -9.15, z: 2.0 },
+      hiddenYaw: -Math.PI / 2,
+      level: 1,
+    },
   ],
 
   furniture: [
     // Grand hall
-    { id: "hall-table", kind: "table", minX: 8.6, maxX: 10.6, minZ: 0.4, maxZ: 1.6, color: 0x5a3a22 },
-    { id: "hall-sofa", kind: "sofa", minX: 10.1, maxX: 10.9, minZ: -3.2, maxZ: -0.6, color: 0x5a2a3a },
+    { id: "hall-table", kind: "table", minX: 2.8, maxX: 4.6, minZ: 1.8, maxZ: 3.0, color: 0x5a3a22 },
+    { id: "hall-sofa", kind: "sofa", minX: 2.6, maxX: 4.8, minZ: -3.5, maxZ: -2.7, color: 0x5a2a3a },
     { id: "hall-plant", kind: "bush", minX: -3.2, maxX: -2.5, minZ: 3.0, maxZ: 3.7, color: 0x2f4a2a },
     // Dining room
     { id: "dining-table", kind: "table", minX: -8.4, maxX: -6.2, minZ: -1.2, maxZ: 1.6, color: 0x5a3a22 },
@@ -227,6 +266,11 @@ export const house3: HouseConfig = {
     { id: "mailbox", kind: "box", minX: 2.0, maxX: 2.4, minZ: 16.8, maxZ: 17.2, color: 0x2d3b55 },
     // Guest bed in the library
     { id: "bed", kind: "bed", minX: -6.0, maxX: -3.9, minZ: -10.6, maxZ: -8.0, color: 0x5a2a3a },
+    // 2nd Floor furniture
+    { id: "up-bed", kind: "bed", minX: -10.6, maxX: -8.2, minZ: -3.4, maxZ: -1.0, color: 0x6a2c44, level: 1 },
+    { id: "up-attic-shelf", kind: "shelf", minX: -10.8, maxX: -10.2, minZ: -10.4, maxZ: -6.8, color: 0x3e2818, level: 1 },
+    { id: "up-gallery-table", kind: "table", minX: 1.5, maxX: 4.0, minZ: -8.5, maxZ: -7.0, color: 0x5a3a22, level: 1 },
+    { id: "up-gallery-sofa", kind: "sofa", minX: -2.2, maxX: 0.4, minZ: 2.8, maxZ: 3.7, color: 0x4b3446, level: 1 },
   ],
 
   lamps: [
@@ -237,6 +281,9 @@ export const house3: HouseConfig = {
     { x: 0, y: 2.5, z: -7.5, color: 0xffbe7a, intensity: 16, distance: 9 },
     { x: 7.2, y: 2.5, z: -7.5, color: 0xffd9a0, intensity: 18, distance: 10 },
     { x: 0, y: 2.6, z: 5.4, color: 0xffc070, intensity: 10, distance: 7 },
+    // 2nd Floor lamps
+    { x: 4.0, y: 5.5, z: -4.0, color: 0xffd9a0, intensity: 22, distance: 12, level: 1 },
+    { x: -7.2, y: 5.5, z: 0.0, color: 0xffbe7a, intensity: 16, distance: 9, level: 1 },
   ],
 
   neighbors: [house3Watcher, house3Prowler],
@@ -268,10 +315,14 @@ export const house3: HouseConfig = {
   cabinets: [
     // Cupboard in the grand hall.
     { id: "cabinet-hall", name: "Cabinet", minX: 8.8, maxX: 10.4, minZ: 3.25, maxZ: 3.9, face: "-z", color: 0x4a3020 },
+    { id: "cabinet-up-gallery", name: "Upstairs Cabinet", minX: 4.8, maxX: 6.4, minZ: -10.85, maxZ: -10.2, face: "+z", color: 0x4a3020, level: 1 },
   ],
   hideSpots: [
     { id: "hide-closet", kind: "closet", x: -10.35, z: -6.0, y: 0.1, closetId: "closet-library" },
     { id: "hide-bed", kind: "under-bed", x: -4.95, z: -9.3, y: 0.07 },
     { id: "hide-cabinet", kind: "cabinet", x: 9.6, z: 3.57, y: 0.12, cabinetId: "cabinet-hall" },
+    { id: "hide-up-bed", kind: "under-bed", x: -9.4, z: -2.2, y: 0.07, level: 1 },
+    { id: "hide-up-closet", kind: "closet", x: -10.35, z: 2.0, y: 0.1, closetId: "closet-up-master", level: 1 },
+    { id: "hide-up-cabinet", kind: "cabinet", x: 5.6, z: -10.52, y: 0.12, cabinetId: "cabinet-up-gallery", level: 1 },
   ],
 };

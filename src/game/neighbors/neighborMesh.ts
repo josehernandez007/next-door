@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { NeighborAI } from "./neighborAi";
+import { FLOOR_HEIGHT } from "../houses/types";
 import type { NeighborConfig } from "./types";
 
 export interface NeighborView {
@@ -157,7 +158,7 @@ export function buildNeighbor(config: NeighborConfig): NeighborView {
   return {
     group,
     update(ai, _dt, time) {
-      group.position.set(ai.pos.x, 0, ai.pos.z);
+      group.position.set(ai.pos.x, ai.level * FLOOR_HEIGHT, ai.pos.z);
       group.rotation.y = ai.yaw;
       const swing = Math.sin(ai.walkPhase) * 0.6 * ai.walkAmount;
       legL.rotation.x = swing;

@@ -1,11 +1,11 @@
 import { HOUSES } from "./index";
-import type { Cabinet, Door, HideSpot, HouseConfig, Rect, Vec2 } from "./types";
+import type { Cabinet, Door, HideSpot, HouseConfig, Rect, RoofStyle, Staircase, Vec2 } from "./types";
 
 /**
  * Walkable neighborhood: houses on both sides of Maple Street.
  *
- * Houses with side "south" stand across the street, mirrored so their front
- * doors, porches, walkways, and yard signs face the street (toward -z).
+ * Houses with side "south" stand across the street, mirrored along Z so their
+ * front doors, porches, walkways, and yard signs face the street (toward -z).
  * Every other house stands on the north side, facing +z.
  */
 
@@ -13,6 +13,9 @@ export interface Lot {
   houseId: string;
   address: string;
   side: "north" | "south";
+  stories: 1 | 2;
+  roofStyle: RoofStyle;
+  roofColor?: number;
   /** Where this house's local origin ended up in world coordinates. */
   offsetX: number;
   offsetZ: number;
@@ -60,6 +63,10 @@ function flipFace(a: Cabinet["face"]): Cabinet["face"] {
   return a === "+z" ? "-z" : a === "-z" ? "+z" : a;
 }
 
+function flipAscend(a: Staircase["ascend"]): Staircase["ascend"] {
+  return a === "+z" ? "-z" : a === "-z" ? "+z" : a;
+}
+
 /** Compose houses into one neighborhood. Defaults to all registered houses. */
 export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood {
   const lots: Lot[] = [];
@@ -75,6 +82,7 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
     closets: [],
     furniture: [],
     lamps: [],
+    stairs: [],
     spawn: { x: 0, z: 0, yaw: 0 },
     bounds: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 },
     neighbors: [],
@@ -107,8 +115,6 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
       const dx = cursor - h.bounds.minX;
       const id = h.id;
       const mirrored = side === "south";
-      // North: local front (maxZ) lines up with the north sidewalk.
-      // South: local front (maxZ) lines up with the south sidewalk, z flipped.
       const dz = mirrored ? 0 : frontZ - h.bounds.maxZ;
       const southFront = street.southFrontZ;
       const tz = (z: number) => (mirrored ? southFront + (h.bounds.maxZ - z) : z + dz);
@@ -128,6 +134,9 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
         houseId: id,
         address: h.address,
         side,
+        stories: h.stories ?? 1,
+        roofStyle: h.roofStyle ?? "gable",
+        roofColor: h.roofColor,
         offsetX: dx,
         offsetZ: mirrored ? southFront + h.bounds.maxZ : dz,
         lot: {
@@ -164,6 +173,12 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
       );
       world.furniture.push(...h.furniture.map((f) => rect(f)));
       world.lamps.push(...h.lamps.map((l) => ({ ...l, ...pt(l) })));
+      for (const s of h.stairs ?? []) {
+        world.stairs!.push({
+          ...rect(s),
+          ascend: mirrored ? flipAscend(s.ascend) : s.ascend,
+        });
+      }
       for (const c of h.cabinets ?? []) {
         world.cabinets!.push({ ...rect(c), face: mirrored ? flipFace(c.face) : c.face });
       }
@@ -192,7 +207,6 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
           waypoints: p.waypoints.map((w) => pt(w)),
         });
       }
-      // Keys are placed at hiding spots each run (see Game.placeKey), not copied.
       for (const item of (h.items ?? []).filter((i) => i.kind !== "key" || !(h.hideSpots ?? []).length)) {
         world.items!.push({
           ...item,
@@ -225,7 +239,6 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
   street.maxX = right + MARGIN;
   world.street = street;
 
-  // Outer boundary: invisible walls just past the edges of the neighborhood.
   const bMinZ = backZ - 3;
   const bMaxZ = southLots.length ? southBackZ + 3 : street.farSidewalkEndZ + 3;
   const bMinX = street.minX;
@@ -239,8 +252,6 @@ export function buildNeighborhood(houses: HouseConfig[] = HOUSES): Neighborhood 
   );
   world.bounds = { minX: bMinX, maxX: bMaxX, minZ: bMinZ, maxZ: bMaxZ };
 
-  // Spawn in the middle of the road, looking along the street so houses on
-  // both sides are in view.
   world.spawn = { x: street.minX + 3, z: (street.roadStartZ + street.roadEndZ) / 2, yaw: -Math.PI / 2 };
   return { world, lots, street };
 }
