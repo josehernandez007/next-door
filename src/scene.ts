@@ -16,6 +16,7 @@ import {
   type WallFrameConfig,
 } from "./game/houses/types";
 import { computeWallWindows, groupWindowsByWall, type WindowOpening } from "./game/houses/windows";
+import { DOLL_CUTOUT, dollPlacement, hauntedRoomLamp } from "./game/hauntedDoll";
 
 export const WALL_HEIGHT = 2.8;
 
@@ -82,6 +83,11 @@ export interface World {
   doors: DoorView[];
   /** Move the run's key (it hides in a different spot every run). */
   setKey(item: ItemSpawn | null): void;
+  /** Haunted doll bedroom (9 Willow Bend): its ceiling light + fixture, if present. */
+  hauntedLight: THREE.PointLight | null;
+  hauntedFixture: THREE.Mesh | null;
+  /** The creepy toy doll sitting in the bedroom corner. */
+  doll: THREE.Group | null;
   update(doors: DoorState[], time?: number, hiddenIds?: Set<string>, cabinets?: CabinetState[]): void;
 }
 
@@ -764,6 +770,49 @@ function addRoof(
   scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, rcx + rw * 0.28, baseY + rise * 0.6 + 0.6, rcz - rd * 0.22));
 }
 
+const dollTextureLoader = new THREE.TextureLoader();
+
+/**
+ * Creepy porcelain toy doll sitting on the floor in the back-east corner of the
+ * Master Bedroom at 9 Willow Bend, turned 45 degrees to face the Bedroom Door.
+ */
+function addCreepyDoll(scene: THREE.Scene, house: HouseConfig): THREE.Group | null {
+  const place = dollPlacement(house);
+  if (!place) return null;
+  const g = new THREE.Group();
+  g.name = "creepy-doll";
+
+  const texture = dollTextureLoader.load(DOLL_CUTOUT);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshStandardMaterial({
+    map: texture,
+    transparent: true,
+    alphaTest: 0.45,
+    roughness: 0.55,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(place.width, place.height), mat);
+  panel.position.y = place.height / 2 + 0.005;
+  panel.name = "creepy-doll-panel";
+  g.add(panel);
+
+  // Soft contact shadow so she sits naturally on the carpet.
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.42, 20),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.38, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.scale.set(1.15, 0.7, 1);
+  shadow.position.y = 0.012;
+  g.add(shadow);
+
+  g.position.set(place.x, 0, place.z);
+  g.rotation.y = place.rotY;
+  scene.add(g);
+  return g;
+}
+
 export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: CabinetState[] = []): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1d36);
@@ -776,6 +825,9 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
   scene.add(moon);
 
   const lampStates = houseLampStates(house);
+  const hauntedLamp = hauntedRoomLamp<Lamp>(house);
+  let hauntedLight: THREE.PointLight | null = null;
+  let hauntedFixture: THREE.Mesh | null = null;
   // Keep real PointLights lean (max 2 per house) to stay smooth on iPhone Safari.
   const litLamps = new Set<Lamp>();
   if (house.lots) {
@@ -804,8 +856,27 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
       p.position.set(l.x, l.y, l.z);
       scene.add(p);
     }
-    if (on) scene.add(box(0.35, 0.18, 0.35, 0xffe2b0, l.x, l.y + 0.15, l.z, { emissive: 0xffc070 }));
-    else scene.add(box(0.35, 0.18, 0.35, 0x4a443c, l.x, l.y + 0.15, l.z));
+    const fixture = on
+      ? box(0.35, 0.18, 0.35, 0xffe2b0, l.x, l.y + 0.15, l.z, { emissive: 0xffc070 })
+      : box(0.35, 0.18, 0.35, 0x4a443c, l.x, l.y + 0.15, l.z);
+    scene.add(fixture);
+    if (hauntedLamp && l === hauntedLamp && on) {
+      hauntedFixture = fixture;
+      fixture.name = "haunted-bedroom-fixture";
+      // Give the haunted bedroom its own warm ceiling light so it is clearly lit
+      // when the player approaches, and can snap off when they walk in.
+      if (!litLamps.has(l)) {
+        const p = new THREE.PointLight(l.color, l.intensity, house.lots ? Math.max(l.distance, 15) : l.distance, 1.6);
+        p.position.set(l.x, l.y, l.z);
+        scene.add(p);
+        hauntedLight = p;
+      } else {
+        hauntedLight = scene.children.find(
+          (o) => (o as THREE.PointLight).isPointLight && o.position.x === l.x && o.position.z === l.z,
+        ) as THREE.PointLight;
+      }
+      if (hauntedLight) hauntedLight.name = "haunted-bedroom-light";
+    }
   }
 
   // Ground
@@ -1073,6 +1144,7 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
   if (house.street) addStreet(scene, house);
 
   for (const f of house.wallFrames ?? []) scene.add(wallFrame(f));
+  const doll = addCreepyDoll(scene, house);
   const cabinetViews = cabinets.map((c) => addCabinet(scene, c));
 
   const props: Prop[] = [];
@@ -1102,6 +1174,9 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
   return {
     scene,
     doors: views,
+    hauntedLight,
+    hauntedFixture,
+    doll,
     setKey(item) {
       if (!runKeyProp) return;
       if (!item) {

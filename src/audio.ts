@@ -40,7 +40,8 @@ export type SfxName =
   | "game-over"
   | "scare-shadow"
   | "scare-flicker"
-  | "scare-slam";
+  | "scare-slam"
+  | "doll-blackout";
 
 export interface ChaseAudioSnapshot {
   mode: ChaseMode;
@@ -757,6 +758,33 @@ export class ChaseAudio {
       this.burst(t + dt, 0.04, 0.22, 900, 1.5, "lowpass");
     }
     this.tone(t + 0.55, 300, 0.5, 0.05, "sawtooth", 420);
+  }
+
+  /**
+   * Haunted doll room: the ceiling light flickers with an electrical buzz and a
+   * power-down click, then a soft, eerie music-box chime (detuned minor notes)
+   * as the creepy doll is left in the dark.
+   */
+  dollBlackout(): void {
+    const ctx = this.sfxReady();
+    if (!ctx) return;
+    this.count("doll-blackout");
+    const t = ctx.currentTime + 0.005;
+    // Flicker buzz while the light stutters.
+    for (let i = 0; i < 4; i++) this.burst(t + i * 0.09, 0.04, 0.14, 1500 + i * 350, 5, "bandpass");
+    this.tone(t, 120, 0.45, 0.06, "square", 60);
+    // Power-down click as it snaps off.
+    const off = t + 0.5;
+    this.burst(off, 0.025, 0.5, 3200, 3, "highpass");
+    this.tone(off, 140, 0.35, 0.3, "sine", 38);
+    // Eerie music-box / haunted doll chime: slow descending minor phrase.
+    const notes = [1318.51, 1244.51, 1046.5, 987.77, 830.61, 783.99];
+    notes.forEach((f, i) => {
+      const tt = off + 0.25 + i * 0.32;
+      this.tone(tt, f, 0.9, 0.075, "sine");
+      this.tone(tt, f * 2.01, 0.35, 0.025, "triangle");
+      this.tone(tt, f * 1.006, 0.9, 0.03, "sine"); // slight detune for a haunted wobble
+    });
   }
 
   snapshot(): ChaseAudioSnapshot {

@@ -10,6 +10,7 @@ import { NeighborAI } from "./game/neighbors/neighborAi";
 import { buildNeighbor } from "./game/neighbors/neighborMesh";
 import { ChaseAudio } from "./audio";
 import { JumpScareDirector, SHADOW_SECONDS, interiorRoomAt, type ScareKind } from "./game/jumpScares";
+import { HauntedDollRoom, inHauntedRoom } from "./game/hauntedDoll";
 
 const canvas = document.getElementById("scene") as HTMLCanvasElement;
 const hud = document.getElementById("hud") as HTMLDivElement;
@@ -225,6 +226,36 @@ function updateScares(dt: number, time: number): void {
 }
 
 
+// ---------- Haunted doll room (Master Bedroom, 9 Willow Bend) ----------
+const dollRoom = new HauntedDollRoom();
+const hauntedBase = world.hauntedLight ? world.hauntedLight.intensity : 0;
+const hauntedFixtureMat = world.hauntedFixture ? (world.hauntedFixture.material as THREE.MeshStandardMaterial) : null;
+const hauntedFixtureEmissive = hauntedFixtureMat ? hauntedFixtureMat.emissive.getHex() : 0;
+const hauntedFixtureColor = hauntedFixtureMat ? hauntedFixtureMat.color.getHex() : 0;
+
+function applyDollRoomLight(): void {
+  const k = dollRoom.level();
+  if (world.hauntedLight) world.hauntedLight.intensity = hauntedBase * k;
+  if (hauntedFixtureMat) {
+    if (k <= 0.15) {
+      hauntedFixtureMat.emissive.setHex(0x000000);
+      hauntedFixtureMat.emissiveIntensity = 0;
+      hauntedFixtureMat.color.setHex(0x4a443c);
+    } else {
+      hauntedFixtureMat.emissive.setHex(hauntedFixtureEmissive);
+      hauntedFixtureMat.emissiveIntensity = 0.9 * k;
+      hauntedFixtureMat.color.setHex(hauntedFixtureColor);
+    }
+  }
+}
+
+function updateDollRoom(dt: number): void {
+  const inside = inHauntedRoom(house, game.pos, game.floor);
+  const ev = dollRoom.update(dt, inside, playing && !game.caught && !game.won);
+  if (ev === "blackout") chaseAudio.dollBlackout();
+  applyDollRoomLight();
+}
+
 let pitch = 0;
 let bobPhase = 0;
 let bobAmount = 0;
@@ -399,6 +430,8 @@ function setOverlayMode(paused: boolean) {
 /** Brand new game: 3 lives, everything reset, and the key moves to a different house. */
 function resetRun() {
   game.reset();
+  dollRoom.reset();
+  applyDollRoomLight();
   gameOverShown = false;
   caughtEl.classList.remove("gameover");
   refreshLives();
@@ -851,6 +884,7 @@ function frame(now: number) {
   for (const id of game.eggsFound) hiddenProps.add(id);
   world.update(game.doors, now / 1000, hiddenProps, game.cabinets);
   updateScares(playing ? dt : 0, now / 1000);
+  updateDollRoom(playing ? dt : 0);
   renderer.render(world.scene, camera);
 }
 setOverlayMode(false);
@@ -911,6 +945,13 @@ if (params.get("px") && params.get("pz")) {
     gameOver: game.gameOver,
     flashlight: flashlightOn,
     scares: [...scareLog],
+    dollRoom: {
+      phase: dollRoom.phase,
+      lightsOn: dollRoom.lightsOn,
+      triggered: dollRoom.triggered,
+      lightIntensity: world.hauntedLight ? world.hauntedLight.intensity : null,
+      doll: world.doll ? { x: world.doll.position.x, z: world.doll.position.z, rotY: world.doll.rotation.y } : null,
+    },
     shadowVisible: shadowFigure.visible,
     won: game.won,
     hasKey: game.hasKey,
