@@ -4,10 +4,16 @@
  * Every house is a plain data file (see house1.ts). To add a new house later,
  * copy house1.ts, change the numbers, and register it in index.ts.
  * Coordinates are in meters on the ground: x goes left/right, z goes
- * front/back. y (height) is only used for drawing.
+ * front/back. Multi-story houses place upstairs elements on floor: 1
+ * (y = FLOOR_HEIGHT).
  */
 
 import type { NeighborConfig } from "../neighbors/types";
+
+/** Vertical height (m) between ground floor (floor 0) and 2nd floor (floor 1). */
+export const FLOOR_HEIGHT = 3.0;
+
+export type FloorLevel = 0 | 1;
 
 export interface Vec2 {
   x: number;
@@ -26,16 +32,20 @@ export interface Room extends Rect {
   id: string;
   name: string;
   floor: "wood" | "tile" | "carpet" | "grass" | "porch";
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export type WallKind = "wall" | "fence" | "low";
 
-/** A solid box: exterior/interior wall, fence, or low barrier. */
+/** A solid box: exterior/interior wall, fence, or low barrier/railing. */
 export interface WallSegment extends Rect {
   id: string;
   kind: WallKind;
   height?: number;
   color?: number;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export interface Door {
@@ -54,6 +64,8 @@ export interface Door {
   lockedPrompt?: string;
   startsOpen?: boolean;
   color?: number;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 /** A closet the player can hide inside. */
@@ -66,6 +78,8 @@ export interface Closet extends Rect {
   exit: Vec2;
   /** Direction the player faces while hidden (yaw, radians). */
   hiddenYaw: number;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export type FurnitureKind =
@@ -89,6 +103,8 @@ export interface Furniture extends Rect {
   height?: number;
   color?: number;
   solid?: boolean;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export interface Lamp {
@@ -98,6 +114,18 @@ export interface Lamp {
   color: number;
   intensity: number;
   distance: number;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
+}
+
+/** Walkable staircase connecting ground floor (y = 0) to 2nd floor (y = FLOOR_HEIGHT). */
+export interface Staircase extends Rect {
+  id: string;
+  /** Direction the player walks to ascend from floor 0 to floor 1. */
+  ascend: "+x" | "-x" | "+z" | "-z";
+  /** Number of visual steps (default 12). */
+  steps?: number;
+  color?: number;
 }
 
 /** Split 2: a neighbor's patrol route. */
@@ -113,12 +141,14 @@ export interface NeighborPatrol {
 export interface ItemSpawn extends Vec2 {
   id: string;
   kind: "key" | "note" | "tool";
-  /** Height of the surface it floats above (m). Default 0.8. */
+  /** Height of the surface it floats above (m), relative to its floor level. Default 0.8. */
   y?: number;
   /** Door this item unlocks. */
   unlocks?: string;
   /** Display name, e.g. "14 Maple Lane Key". */
   label?: string;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export type EasterEggKind = "duck" | "vhs" | "photo";
@@ -132,9 +162,13 @@ export interface EasterEgg extends Vec2 {
   /** Height of the surface it sits on (m). Default 0.8. */
   y?: number;
   hint?: string;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export type Difficulty = "Easy" | "Medium" | "Hard";
+
+export type RoofStyle = "gable" | "hip" | "mansard" | "saltbox" | "flat-modern" | "gambrel";
 
 /** A framed picture hanging on a wall. Add more frames by adding entries. */
 export interface WallFrameConfig {
@@ -164,12 +198,14 @@ export type HideSpotKind = "closet" | "under-bed" | "cabinet";
 export interface HideSpot extends Vec2 {
   id: string;
   kind: HideSpotKind;
-  /** Height of the key above the floor (m). */
+  /** Height of the key above its floor level (m). */
   y?: number;
   /** Closet id (closet spots). */
   closetId?: string;
   /** Cabinet id (cabinet spots). */
   cabinetId?: string;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 /** An openable cabinet / cupboard. Starts closed; its body is solid. */
@@ -179,6 +215,8 @@ export interface Cabinet extends Rect {
   /** Side the swinging door is on. */
   face: "+x" | "-x" | "+z" | "-z";
   color?: number;
+  /** Story level: 0 = ground floor (default), 1 = 2nd floor. */
+  level?: FloorLevel;
 }
 
 export interface HouseConfig {
@@ -189,12 +227,20 @@ export interface HouseConfig {
   difficulty: Difficulty;
   /** One short line describing the house on the picker. */
   tagline: string;
+  /** Number of stories (default 1). */
+  stories?: 1 | 2;
+  /** Distinct exterior roof silhouette. */
+  roofStyle?: RoofStyle;
+  /** Exterior roof color override. */
+  roofColor?: number;
   rooms: Room[];
   walls: WallSegment[];
   doors: Door[];
   closets: Closet[];
   furniture: Furniture[];
   lamps: Lamp[];
+  /** Walkable staircases connecting floor 0 and floor 1 (2-story houses). */
+  stairs?: Staircase[];
   spawn: Vec2 & { yaw: number };
   /** Area the player can walk in (usually inside the fence). */
   bounds: Rect;

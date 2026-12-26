@@ -1,14 +1,14 @@
 import {
+  buildCollider,
   doorObb,
   moveWithCollision,
-  overlapsAny,
   pushOutOfObb,
   pushOutOfRect,
   type Collider,
   type Obb,
 } from "../collision";
 import type { DoorState } from "../player";
-import type { HouseConfig, Rect, Vec2 } from "../houses/types";
+import type { FloorLevel, HouseConfig, Rect, Vec2 } from "../houses/types";
 import type { NeighborConfig, NeighborState } from "./types";
 
 export const NEIGHBOR_RADIUS = 0.3;
@@ -22,6 +22,8 @@ export interface PlayerView {
   pos: Vec2;
   crouching: boolean;
   hidden: boolean;
+  /** Story level the player is on (default 0). */
+  level?: FloorLevel;
 }
 
 interface Grid {
@@ -95,6 +97,7 @@ export class NeighborAI {
   readonly config: NeighborConfig;
   readonly house: HouseConfig;
   readonly collider: Collider;
+  readonly level: FloorLevel;
   pos: Vec2;
   yaw: number;
   state: NeighborState = "patrol";
@@ -120,8 +123,9 @@ export class NeighborAI {
   constructor(config: NeighborConfig, house: HouseConfig, collider: Collider, doors: DoorState[]) {
     this.config = config;
     this.house = house;
-    this.collider = collider;
-    this.doors = doors;
+    this.level = config.level ?? 0;
+    this.collider = this.level === 0 ? collider : buildCollider(house, this.level);
+    this.doors = doors.filter((d) => (d.door.level ?? 0) === this.level);
     const start = config.spawn ?? config.patrolWaypoints[0] ?? house.spawn;
     this.pos = { x: start.x, z: start.z };
     this.yaw = config.spawn?.yaw ?? Math.PI; // face into the house (+z is the street)
@@ -153,7 +157,10 @@ export class NeighborAI {
 
   /** Solids that block sight: walls and closets (furniture is low). */
   private sightRects(): Rect[] {
-    return [...this.house.walls.filter((w) => w.kind === "wall"), ...this.house.closets];
+    return [
+      ...this.house.walls.filter((w) => w.kind === "wall" && (w.level ?? 0) === this.level),
+      ...this.house.closets.filter((c) => (c.level ?? 0) === this.level),
+    ];
   }
 
   /** Doors that block sight: mostly closed panels. */
@@ -170,6 +177,7 @@ export class NeighborAI {
   /** Can the neighbor see the player right now? */
   canSee(player: PlayerView): boolean {
     if (player.hidden) return false; // hiding in a closet breaks detection
+    if ((player.level ?? 0) !== this.level) return false; // cannot see through floors/ceilings
     const dx = player.pos.x - this.pos.x;
     const dz = player.pos.z - this.pos.z;
     const dist = Math.hypot(dx, dz);
@@ -194,8 +202,8 @@ export class NeighborAI {
     this.seesPlayer = this.canSee(player);
     const dist = Math.hypot(player.pos.x - this.pos.x, player.pos.z - this.pos.z);
 
-    // Catch an unhidden player who gets too close.
-    if (!player.hidden && dist <= this.config.catchRadius) {
+    // Catch an unhidden player on the same floor who gets too close.
+    if (!player.hidden && (player.level ?? 0) === this.level && dist <= this.config.catchRadius) {
       this.state = "caught";
       this.faceToward(player.pos, dt, 20);
       return;
@@ -363,13 +371,35 @@ export class NeighborAI {
     const cols = Math.ceil((b.maxX - b.minX) / CELL);
     const rows = Math.ceil((b.maxZ - b.minZ) / CELL);
     const grid: Grid = { cols, rows, minX: b.minX, minZ: b.minZ, blocked: new Uint8Array(cols * rows) };
-    // Locked doors always block; unlocked doors are treated as open for planning
-    // (he opens them when he gets there).
+    const pad = NEIGHBOR_RADIUS + 0.04;
+    // Rasterize each static rect onto only the grid cells it can overlap.
+    for (const r of this.collider.rects) {
+      const i0 = Math.max(0, Math.floor((r.minX - pad - b.minX) / CELL));
+      const i1 = Math.min(cols - 1, Math.floor((r.maxX + pad - b.minX) / CELL));
+      const j0 = Math.max(0, Math.floor((r.minZ - pad - b.minZ) / CELL));
+      const j1 = Math.min(rows - 1, Math.floor((r.maxZ + pad - b.minZ) / CELL));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          if (grid.blocked[j * cols + i]) continue;
+          const p = this.cellCenter(grid, i, j);
+          if (pushOutOfRect({ x: p.x, z: p.z }, pad, r)) grid.blocked[j * cols + i] = 1;
+        }
+      }
+    }
+    // Locked doors always block; unlocked doors are treated as open for planning.
     const locked = this.doors.filter((d) => d.door.locked).map((d) => doorObb(d.door, 0));
-    for (let j = 0; j < rows; j++) {
-      for (let i = 0; i < cols; i++) {
-        const p = this.cellCenter(grid, i, j);
-        if (overlapsAny(p, this.collider, locked, NEIGHBOR_RADIUS + 0.04)) grid.blocked[j * cols + i] = 1;
+    for (const o of locked) {
+      const reach = o.halfLen + o.halfThick + pad;
+      const i0 = Math.max(0, Math.floor((o.cx - reach - b.minX) / CELL));
+      const i1 = Math.min(cols - 1, Math.floor((o.cx + reach - b.minX) / CELL));
+      const j0 = Math.max(0, Math.floor((o.cz - reach - b.minZ) / CELL));
+      const j1 = Math.min(rows - 1, Math.floor((o.cz + reach - b.minZ) / CELL));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          if (grid.blocked[j * cols + i]) continue;
+          const p = this.cellCenter(grid, i, j);
+          if (pushOutOfObb({ x: p.x, z: p.z }, pad, o)) grid.blocked[j * cols + i] = 1;
+        }
       }
     }
     return grid;

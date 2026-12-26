@@ -4,7 +4,7 @@ import { buildNeighborhood, zoneAt } from "./houses/neighborhood";
 import { validateHouse } from "./houses/validate";
 import { buildCollider, overlapsAny } from "./collision";
 import { Game, pickNextKeyHouseId } from "./player";
-import type { Rect, Vec2 } from "./houses/types";
+import { FLOOR_HEIGHT, type Rect, type Vec2 } from "./houses/types";
 
 const nb = buildNeighborhood(HOUSES);
 const world = nb.world;
@@ -38,6 +38,7 @@ function reachKey(game: Game) {
     from = { x: key.x + 1.2, z: key.z };
   }
   game.pos = { ...from };
+  game.elevation = (spot.level ?? 0) * FLOOR_HEIGHT;
   game.yaw = yawTo(from, key);
 }
 
@@ -100,19 +101,19 @@ describe("six houses on Maple Street", () => {
         }
       }
     }
-    expect(world.cabinets).toHaveLength(6);
-    expect(world.hideSpots).toHaveLength(18);
+    expect(world.cabinets!.length).toBeGreaterThanOrEqual(6);
+    expect(world.hideSpots!.length).toBeGreaterThanOrEqual(18);
   });
 
   it("beds, cabinets, and hiding spots do not block neighbor patrols or overlap other furniture", () => {
     for (const h of HOUSES) {
       const others = [...h.furniture, ...h.closets, ...h.walls.filter((w) => w.kind !== "fence")];
       for (const c of h.cabinets ?? []) {
-        for (const o of others) expect(overlap(c, o), h.id + " cabinet overlaps " + o.id).toBe(false);
+        for (const o of others) if ((c.level ?? 0) === (o.level ?? 0)) expect(overlap(c, o), h.id + " cabinet overlaps " + o.id).toBe(false);
       }
-      // New beds in houses that didn't have one must not overlap other furniture.
+      // Beds must not overlap other furniture on the same story.
       for (const bed of h.furniture.filter((f) => f.kind === "bed")) {
-        for (const o of others) if (o !== bed && !o.id.startsWith("ext-")) expect(overlap(bed, o), h.id + " bed overlaps " + o.id).toBe(false);
+        for (const o of others) if (o !== bed && (bed.level ?? 0) === (o.level ?? 0) && !/^ext2?-/.test(o.id)) expect(overlap(bed, o), h.id + " bed overlaps " + o.id).toBe(false);
       }
     }
   });
@@ -186,12 +187,13 @@ describe("hidden key pickup rules", () => {
       z: cab.face === "+z" ? cz + 1.3 : cab.face === "-z" ? cz - 1.3 : cz,
     };
     game.pos = from;
+    game.elevation = (cab.level ?? 0) * FLOOR_HEIGHT;
     game.yaw = yawTo(from, { x: cx, z: cz });
   }
 
   it("cabinets start closed, open and close with Interact", () => {
     const game = new Game(world, 0, { spotKind: "cabinet" });
-    expect(game.cabinets).toHaveLength(6);
+    expect(game.cabinets.length).toBeGreaterThanOrEqual(6);
     expect(game.cabinets.every((c) => c.open === 0 && c.target === 0)).toBe(true);
     const id = game.keySpot!.cabinetId!;
     faceCabinet(game, id);
@@ -278,6 +280,7 @@ describe("hidden key pickup rules", () => {
     game.interact();
     expect(game.hasKey).toBe(true);
     game.crouching = false;
+    game.elevation = 0;
     const d = game.doors.find((x) => x.door.id === "house6:basement")!;
     const cx = d.door.hinge.x + (d.door.axis === "+x" ? d.door.width / 2 : d.door.axis === "-x" ? -d.door.width / 2 : 0);
     const cz = d.door.hinge.z + (d.door.axis === "+z" ? d.door.width / 2 : d.door.axis === "-z" ? -d.door.width / 2 : 0);

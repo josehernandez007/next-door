@@ -48,21 +48,57 @@ export function validateHouse(h: HouseConfig): string[] {
     if (!inside(c, c.inside)) errors.push("closet \"" + c.id + "\" inside point is outside the closet");
   }
 
-  const collider = buildCollider(h);
-  const closedDoors = h.doors.filter((d) => !d.startsOpen).map((d) => doorObb(d, 0));
+  const colliders = [buildCollider(h, 0), buildCollider(h, 1)];
+  const closedDoors = [
+    h.doors.filter((d) => (d.level ?? 0) === 0 && !d.startsOpen).map((d) => doorObb(d, 0)),
+    h.doors.filter((d) => (d.level ?? 0) === 1 && !d.startsOpen).map((d) => doorObb(d, 0)),
+  ];
   if (!inside(h.bounds, h.spawn)) errors.push("spawn is outside bounds");
-  if (overlapsAny(h.spawn, collider, closedDoors)) errors.push("spawn is inside a solid");
+  if (overlapsAny(h.spawn, colliders[0], closedDoors[0])) errors.push("spawn is inside a solid");
   for (const c of h.closets) {
-    if (overlapsAny(c.exit, collider, closedDoors)) errors.push("closet \"" + c.id + "\" exit is blocked");
+    const lv = c.level ?? 0;
+    if (overlapsAny(c.exit, colliders[lv], closedDoors[lv])) errors.push("closet \"" + c.id + "\" exit is blocked");
   }
 
-  // Neighbor spawns and patrol waypoints must be inside the bounds and not inside walls/furniture/closets.
+  // Staircases: valid bounds, clear bottom entry on floor 0, clear top exit on floor 1.
+  const floor1Rooms = h.rooms.filter((r) => (r.level ?? 0) === 1);
+  for (const s of h.stairs ?? []) {
+    checkId("stair", s.id);
+    if (badRect(s)) {
+      errors.push("stair \"" + s.id + "\" is empty");
+      continue;
+    }
+    const cx = (s.minX + s.maxX) / 2;
+    const cz = (s.minZ + s.maxZ) / 2;
+    const bot =
+      s.ascend === "+x"
+        ? { x: s.minX - 0.5, z: cz }
+        : s.ascend === "-x"
+          ? { x: s.maxX + 0.5, z: cz }
+          : s.ascend === "+z"
+            ? { x: cx, z: s.minZ - 0.5 }
+            : { x: cx, z: s.maxZ + 0.5 };
+    const top =
+      s.ascend === "+x"
+        ? { x: s.maxX + 0.5, z: cz }
+        : s.ascend === "-x"
+          ? { x: s.minX - 0.5, z: cz }
+          : s.ascend === "+z"
+            ? { x: cx, z: s.maxZ + 0.5 }
+            : { x: cx, z: s.minZ - 0.5 };
+    if (overlapsAny(bot, colliders[0], closedDoors[0])) errors.push("stair \"" + s.id + "\" bottom entry is blocked");
+    if (overlapsAny(top, colliders[1], closedDoors[1])) errors.push("stair \"" + s.id + "\" top exit is blocked");
+    if (!floor1Rooms.some((r) => inside(r, top))) errors.push("stair \"" + s.id + "\" top exit is not inside a floor-1 room");
+  }
+
+  // Neighbor spawns and patrol waypoints must be inside bounds and not inside solids on their level.
   for (const n of h.neighbors ?? []) {
     if (n.patrolWaypoints.length === 0) errors.push("neighbor " + n.id + " has no waypoints");
+    const lv = n.level ?? 0;
     const pts = [...n.patrolWaypoints, ...(n.spawn ? [n.spawn] : [])];
     pts.forEach((p, i) => {
       if (!inside(h.bounds, p)) errors.push("neighbor " + n.id + " point " + i + " is outside bounds");
-      else if (collider.rects.some((r) => p.x > r.minX && p.x < r.maxX && p.z > r.minZ && p.z < r.maxZ))
+      else if (colliders[lv].rects.some((r) => p.x > r.minX && p.x < r.maxX && p.z > r.minZ && p.z < r.maxZ))
         errors.push("neighbor " + n.id + " point " + i + " is inside a solid");
     });
   }

@@ -91,7 +91,7 @@ describe("walkable neighborhood", () => {
     const collider = buildCollider(world);
     for (const n of world.neighbors!) {
       const ai = new NeighborAI(n, world, game.collider, game.doors);
-      expect(overlapsAny(ai.pos, collider, [], 0.3)).toBe(false);
+      expect(overlapsAny(ai.pos, (n.level ?? 0) === 0 ? collider : buildCollider(world, 1), [], 0.3)).toBe(false);
     }
     // Chase a player standing on the sidewalk in front of House #1.
     const lot = nb.lots[0];

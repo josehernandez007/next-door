@@ -1,4 +1,4 @@
-import type { Door, HouseConfig, Rect, Vec2 } from "./houses/types";
+import { FLOOR_HEIGHT, type Door, type FloorLevel, type HouseConfig, type Rect, type Staircase, type Vec2 } from "./houses/types";
 
 export const PLAYER_RADIUS = 0.3;
 const EPS = 1e-9;
@@ -99,15 +99,43 @@ export interface Collider {
   bounds: Rect;
 }
 
-/** Static solids for a house: walls, fences, furniture, closets. */
-export function buildCollider(house: HouseConfig): Collider {
+/** Static solids for a house on a specific story level (default 0 = ground floor). */
+export function buildCollider(house: HouseConfig, level: FloorLevel = 0): Collider {
+  const onLevel = (x: { level?: FloorLevel }) => (x.level ?? 0) === level;
   const rects: Rect[] = [
-    ...house.walls,
-    ...house.furniture.filter((f) => f.solid !== false),
-    ...house.closets,
-    ...(house.cabinets ?? []),
+    ...house.walls.filter(onLevel),
+    ...house.furniture.filter((f) => f.solid !== false && onLevel(f)),
+    ...house.closets.filter(onLevel),
+    ...(house.cabinets ?? []).filter(onLevel),
   ];
   return { rects, bounds: house.bounds };
+}
+
+/** Which story level an elevation (m) belongs to. */
+export function floorAtElevation(elevation: number): FloorLevel {
+  return elevation >= FLOOR_HEIGHT * 0.5 ? 1 : 0;
+}
+
+/**
+ * Compute smooth elevation (m) when standing on or off a staircase.
+ * - Inside a staircase footprint: linear ramp 0 .. FLOOR_HEIGHT along `ascend`.
+ * - Outside all staircases: snaps cleanly to 0 (ground) or FLOOR_HEIGHT (2nd floor)
+ *   based on currentElevation so the player stays on whichever floor they exited onto.
+ */
+export function stairElevationAt(pos: Vec2, stairs: Staircase[] | undefined, currentElevation: number): number {
+  if (stairs && stairs.length) {
+    for (const s of stairs) {
+      if (pos.x >= s.minX && pos.x <= s.maxX && pos.z >= s.minZ && pos.z <= s.maxZ) {
+        let t: number;
+        if (s.ascend === "+x") t = (pos.x - s.minX) / (s.maxX - s.minX);
+        else if (s.ascend === "-x") t = (s.maxX - pos.x) / (s.maxX - s.minX);
+        else if (s.ascend === "+z") t = (pos.z - s.minZ) / (s.maxZ - s.minZ);
+        else t = (s.maxZ - pos.z) / (s.maxZ - s.minZ);
+        return Math.max(0, Math.min(1, t)) * FLOOR_HEIGHT;
+      }
+    }
+  }
+  return currentElevation >= FLOOR_HEIGHT * 0.5 ? FLOOR_HEIGHT : 0;
 }
 
 /**

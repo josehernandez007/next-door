@@ -1,11 +1,13 @@
 import {
   buildCollider,
   doorObb,
+  floorAtElevation,
   moveWithCollision,
+  stairElevationAt,
   type Collider,
   type Obb,
 } from "./collision";
-import type { Cabinet, Closet, Door, EasterEgg, HideSpot, HouseConfig, ItemSpawn, Vec2 } from "./houses/types";
+import { FLOOR_HEIGHT, type Cabinet, type Closet, type Door, type EasterEgg, type FloorLevel, type HideSpot, type HouseConfig, type ItemSpawn, type Vec2 } from "./houses/types";
 
 export const EYE_STAND = 1.65;
 export const EYE_CROUCH = 1.0;
@@ -76,8 +78,11 @@ export interface PlayerInput {
 export class Game {
   readonly house: HouseConfig;
   readonly collider: Collider;
+  readonly colliders: Record<FloorLevel, Collider>;
   readonly doors: DoorState[];
   pos: Vec2;
+  /** Vertical height of the player's feet (0 = ground floor, FLOOR_HEIGHT = 2nd floor). */
+  elevation = 0;
   yaw: number;
   crouching = false;
   eyeHeight = EYE_STAND;
@@ -132,7 +137,8 @@ export class Game {
     this.lastKeyHouseId = opts.lastKeyHouseId ?? null;
     this.rng = opts.rng ?? Math.random;
     this.cabinets = (house.cabinets ?? []).map((cabinet) => ({ cabinet, open: 0, target: 0 }));
-    this.collider = buildCollider(house);
+    this.colliders = { 0: buildCollider(house, 0), 1: buildCollider(house, 1) };
+    this.collider = this.colliders[0];
     this.doors = house.doors.map((door) => ({
       door,
       open: door.startsOpen ? 1 : 0,
@@ -173,7 +179,7 @@ export class Game {
       this.keySpot = spot ?? null;
       this.keyHouseId = houseId;
       this.runKey = spot
-        ? { id: houseId + ":basement-key", kind: "key", x: spot.x, z: spot.z, y: spot.y ?? 0.1, unlocks: houseId + ":basement", label: "Basement Key" }
+        ? { id: houseId + ":basement-key", kind: "key", x: spot.x, z: spot.z, y: spot.y ?? 0.1, level: spot.level, unlocks: houseId + ":basement", label: "Basement Key" }
         : null;
       if (houseId) this.lastKeyHouseId = houseId;
       return;
@@ -240,6 +246,11 @@ export class Game {
     return this.crouching ? CROUCH_SPEED : WALK_SPEED;
   }
 
+  /** Current story level (0 = ground floor, 1 = 2nd floor). */
+  get floor(): FloorLevel {
+    return floorAtElevation(this.elevation);
+  }
+
   /** House id for a prefixed basement door, or null if this isn't a basement door. */
   private basementHouse(doorId: string): string | null {
     if (doorId === "basement") return this.house.id;
@@ -284,6 +295,7 @@ export class Game {
    */
   continueAfterCatch(): void {
     this.pos = { x: this.house.spawn.x, z: this.house.spawn.z };
+    this.elevation = 0;
     this.yaw = this.house.spawn.yaw;
     this.crouching = false;
     this.eyeHeight = EYE_STAND;
@@ -313,6 +325,7 @@ export class Game {
       d.target = d.door.startsOpen ? 1 : 0;
     }
     this.pos = { x: this.house.spawn.x, z: this.house.spawn.z };
+    this.elevation = 0;
     this.yaw = this.house.spawn.yaw;
     this.crouching = false;
     this.eyeHeight = EYE_STAND;
@@ -339,8 +352,8 @@ export class Game {
     this.crouching = !this.crouching;
   }
 
-  doorObbs(): Obb[] {
-    return this.doors.map((d) => doorObb(d.door, d.open));
+  doorObbs(level: FloorLevel = this.floor): Obb[] {
+    return this.doors.filter((d) => (d.door.level ?? 0) === level).map((d) => doorObb(d.door, d.open));
   }
 
   /** Direction the camera looks, flattened. */
@@ -389,7 +402,9 @@ export class Game {
     const dist = this.speed * dt;
     const dx = (f.x * mf + rx * ms) * dist;
     const dz = (f.z * mf + rz * ms) * dist;
-    this.pos = moveWithCollision(this.pos, dx, dz, this.collider, this.doorObbs());
+    const lv = this.floor;
+    this.pos = moveWithCollision(this.pos, dx, dz, this.colliders[lv], this.doorObbs(lv));
+    this.elevation = stairElevationAt(this.pos, this.house.stairs, this.elevation);
   }
 
   /** What the player is aiming at within reach, if anything. */
@@ -419,25 +434,31 @@ export class Game {
       }
     };
 
+    const lv = this.floor;
     for (const d of this.doors) {
+      if ((d.door.level ?? 0) !== lv) continue;
       const closed = doorObb(d.door, 0);
       const now = doorObb(d.door, d.open);
       consider({ x: closed.cx, z: closed.cz }, { type: "door", door: d }, INTERACT_RANGE);
       consider({ x: now.cx, z: now.cz }, { type: "door", door: d }, INTERACT_RANGE);
     }
     for (const c of this.house.closets) {
+      if ((c.level ?? 0) !== lv) continue;
       const cx = (c.minX + c.maxX) / 2;
       const cz = (c.minZ + c.maxZ) / 2;
       consider({ x: cx, z: cz }, { type: "closet", closet: c, action: "hide" }, INTERACT_RANGE + 0.4);
     }
     for (const item of this.activeItems) {
+      if ((item.level ?? 0) !== lv) continue;
       if (!this.inventory.has(item.id) && this.keyReachable(item)) consider(item, { type: "item", item }, INTERACT_RANGE);
     }
     for (const c of this.cabinets) {
+      if ((c.cabinet.level ?? 0) !== lv) continue;
       const cab = c.cabinet;
       consider({ x: (cab.minX + cab.maxX) / 2, z: (cab.minZ + cab.maxZ) / 2 }, { type: "cabinet", cabinet: c }, INTERACT_RANGE);
     }
     for (const egg of this.house.easterEggs ?? []) {
+      if ((egg.level ?? 0) !== lv) continue;
       if (!this.eggsFound.has(egg.id)) consider(egg, { type: "egg", egg }, INTERACT_RANGE);
     }
     return best;
@@ -507,6 +528,7 @@ export class Game {
   hideIn(c: Closet): void {
     this.hiddenIn = c;
     this.pos = { x: c.inside.x, z: c.inside.z };
+    this.elevation = (c.level ?? 0) * FLOOR_HEIGHT;
     this.yaw = c.hiddenYaw;
   }
 

@@ -1,8 +1,21 @@
 import * as THREE from "three";
 import { AXIS_DIR } from "./game/collision";
-import type { DoorState } from "./game/player";
-import type { Cabinet, Closet, Door, Furniture, HouseConfig, ItemSpawn, Lamp, Rect, WallFrameConfig } from "./game/houses/types";
-import type { CabinetState } from "./game/player";
+import type { DoorState, CabinetState } from "./game/player";
+import {
+  FLOOR_HEIGHT,
+  type Cabinet,
+  type Closet,
+  type Door,
+  type Furniture,
+  type HouseConfig,
+  type ItemSpawn,
+  type Lamp,
+  type Rect,
+  type RoofStyle,
+  type Staircase,
+  type WallFrameConfig,
+} from "./game/houses/types";
+import { computeWallWindows, groupWindowsByWall, type WindowOpening } from "./game/houses/windows";
 
 export const WALL_HEIGHT = 2.8;
 
@@ -44,6 +57,21 @@ function rectBox(r: Rect, h: number, y0: number, color: number): THREE.Mesh {
   return box(r.maxX - r.minX, h, r.maxZ - r.minZ, color, (r.minX + r.maxX) / 2, y0 + h / 2, (r.minZ + r.maxZ) / 2);
 }
 
+/** Subtract hole rectangle b from rectangle a, returning up to 4 non-overlapping rects. */
+function subtractRect(a: Rect, b: Rect): Rect[] {
+  const ix0 = Math.max(a.minX, b.minX);
+  const ix1 = Math.min(a.maxX, b.maxX);
+  const iz0 = Math.max(a.minZ, b.minZ);
+  const iz1 = Math.min(a.maxZ, b.maxZ);
+  if (ix0 >= ix1 || iz0 >= iz1) return [a];
+  const out: Rect[] = [];
+  if (ix0 > a.minX + 1e-4) out.push({ minX: a.minX, maxX: ix0, minZ: a.minZ, maxZ: a.maxZ });
+  if (ix1 < a.maxX - 1e-4) out.push({ minX: ix1, maxX: a.maxX, minZ: a.minZ, maxZ: a.maxZ });
+  if (iz0 > a.minZ + 1e-4) out.push({ minX: ix0, maxX: ix1, minZ: a.minZ, maxZ: iz0 });
+  if (iz1 < a.maxZ - 1e-4) out.push({ minX: ix0, maxX: ix1, minZ: iz1, maxZ: a.maxZ });
+  return out;
+}
+
 export interface DoorView {
   state: DoorState;
   pivot: THREE.Group;
@@ -71,7 +99,6 @@ function glow(color: number, emissive: number, intensity = 0.8): THREE.MeshStand
 /** Floating brass Basement Key. */
 function keyProp(): THREE.Group {
   const g = new THREE.Group();
-  // Unlit brass so the key still glints in dark hiding spots (under beds, inside closets).
   const brass = new THREE.MeshBasicMaterial({ color: 0xffd766 });
   const ring = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.022, 8, 16), brass);
   ring.position.x = -0.13;
@@ -91,7 +118,6 @@ function eggProp(kind: string | undefined): THREE.Group {
     g.add(box(0.3, 0.05, 0.18, 0x15151a, 0, 0, 0));
     g.add(box(0.2, 0.052, 0.1, 0xd8d0f0, 0, 0.002, 0.01, { emissive: 0x6a4fd0 }));
   } else if (kind === "photo") {
-    // Framed picture: a little graveyard at night, a nod to Gravewatch.
     g.add(box(0.7, 0.55, 0.05, 0x3a2a1a, 0, 0, 0));
     g.add(box(0.6, 0.45, 0.02, 0x1c2340, 0, 0, 0.03, { emissive: 0x141a33 }));
     g.add(box(0.6, 0.14, 0.022, 0x243d22, 0, -0.15, 0.035));
@@ -100,7 +126,6 @@ function eggProp(kind: string | undefined): THREE.Group {
     }
     g.add(box(0.08, 0.08, 0.024, 0xe8e4c8, 0.2, 0.14, 0.04, { emissive: 0xaaa888 }));
   } else {
-    // Golden rubber duck
     const gold = glow(0xffd23a, 0xc8900a, 0.6);
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), gold);
     body.scale.set(1.2, 0.85, 1);
@@ -115,6 +140,7 @@ function eggProp(kind: string | undefined): THREE.Group {
 }
 
 function addFurniture(scene: THREE.Scene, f: Furniture): void {
+  const y0 = (f.level ?? 0) * FLOOR_HEIGHT;
   const w = f.maxX - f.minX;
   const d = f.maxZ - f.minZ;
   const cx = (f.minX + f.maxX) / 2;
@@ -122,62 +148,61 @@ function addFurniture(scene: THREE.Scene, f: Furniture): void {
   const c = f.color ?? 0x777777;
   switch (f.kind) {
     case "sofa": {
-      scene.add(rectBox(f, 0.45, 0, c));
-      const back = d < w ? box(w, 0.5, 0.2, c, cx, 0.7, f.maxZ - 0.1) : box(0.2, 0.5, d, c, f.maxX - 0.1, 0.7, cz);
+      scene.add(rectBox(f, 0.45, y0, c));
+      const back = d < w ? box(w, 0.5, 0.2, c, cx, y0 + 0.7, f.maxZ - 0.1) : box(0.2, 0.5, d, c, f.maxX - 0.1, y0 + 0.7, cz);
       scene.add(back);
-      scene.add(box(w, 0.12, d * 0.8, 0x8a9bb5, cx, 0.5, cz - 0.05));
+      scene.add(box(w, 0.12, d * 0.8, 0x8a9bb5, cx, y0 + 0.5, cz - 0.05));
       break;
     }
     case "table":
-      scene.add(box(w, 0.08, d, c, cx, 0.74, cz));
+      scene.add(box(w, 0.08, d, c, cx, y0 + 0.74, cz));
       for (const sx of [-1, 1]) for (const sz of [-1, 1])
-        scene.add(box(0.08, 0.72, 0.08, c, cx + sx * (w / 2 - 0.08), 0.36, cz + sz * (d / 2 - 0.08)));
+        scene.add(box(0.08, 0.72, 0.08, c, cx + sx * (w / 2 - 0.08), y0 + 0.36, cz + sz * (d / 2 - 0.08)));
       break;
     case "chair":
-      scene.add(box(w, 0.08, d, c, cx, 0.45, cz));
-      scene.add(box(w, 0.5, 0.07, c, cx, 0.72, f.minZ + 0.04));
+      scene.add(box(w, 0.08, d, c, cx, y0 + 0.45, cz));
+      scene.add(box(w, 0.5, 0.07, c, cx, y0 + 0.72, f.minZ + 0.04));
       for (const sx of [-1, 1]) for (const sz of [-1, 1])
-        scene.add(box(0.06, 0.44, 0.06, c, cx + sx * (w / 2 - 0.05), 0.22, cz + sz * (d / 2 - 0.05)));
+        scene.add(box(0.06, 0.44, 0.06, c, cx + sx * (w / 2 - 0.05), y0 + 0.22, cz + sz * (d / 2 - 0.05)));
       break;
     case "bed":
-      // Raised on legs so there is real clearance underneath (a key can hide there).
-      scene.add(rectBox(f, 0.2, BED_CLEARANCE, 0x4a3424));
+      scene.add(rectBox(f, 0.2, y0 + BED_CLEARANCE, 0x4a3424));
       for (const sx of [-1, 1]) for (const sz of [-1, 1])
-        scene.add(box(0.1, BED_CLEARANCE, 0.1, 0x3a2818, cx + sx * (w / 2 - 0.08), BED_CLEARANCE / 2, cz + sz * (d / 2 - 0.08)));
-      scene.add(box(w - 0.1, 0.2, d - 0.1, 0xe8e2d6, cx, 0.45, cz));
-      scene.add(box(w - 0.1, 0.12, d * 0.6, c, cx, 0.6, cz + d * 0.18));
-      scene.add(box(w * 0.7, 0.12, 0.4, 0xf4f0e8, cx, 0.6, f.minZ + 0.35));
-      scene.add(box(w, 0.9, 0.08, 0x4a3424, cx, 0.45, f.minZ + 0.04));
+        scene.add(box(0.1, BED_CLEARANCE, 0.1, 0x3a2818, cx + sx * (w / 2 - 0.08), y0 + BED_CLEARANCE / 2, cz + sz * (d / 2 - 0.08)));
+      scene.add(box(w - 0.1, 0.2, d - 0.1, 0xe8e2d6, cx, y0 + 0.45, cz));
+      scene.add(box(w - 0.1, 0.12, d * 0.6, c, cx, y0 + 0.6, cz + d * 0.18));
+      scene.add(box(w * 0.7, 0.12, 0.4, 0xf4f0e8, cx, y0 + 0.6, f.minZ + 0.35));
+      scene.add(box(w, 0.9, 0.08, 0x4a3424, cx, y0 + 0.45, f.minZ + 0.04));
       break;
     case "counter":
-      scene.add(rectBox(f, 0.9, 0, c));
-      scene.add(box(w + 0.05, 0.06, d + 0.05, 0x4b4b50, cx, 0.93, cz));
+      scene.add(rectBox(f, 0.9, y0, c));
+      scene.add(box(w + 0.05, 0.06, d + 0.05, 0x4b4b50, cx, y0 + 0.93, cz));
       break;
     case "fridge":
-      scene.add(rectBox(f, 1.9, 0, c));
-      scene.add(box(0.05, 0.6, 0.05, 0x555555, f.minX - 0.02, 1.2, cz - 0.2));
+      scene.add(rectBox(f, 1.9, y0, c));
+      scene.add(box(0.05, 0.6, 0.05, 0x555555, f.minX - 0.02, y0 + 1.2, cz - 0.2));
       break;
     case "dresser":
-      scene.add(rectBox(f, 1.0, 0, c));
-      scene.add(box(w * 0.8, 0.04, 0.03, 0xd9c27a, cx, 0.5, f.maxZ + 0.01));
-      scene.add(box(w * 0.8, 0.04, 0.03, 0xd9c27a, cx, 0.8, f.maxZ + 0.01));
+      scene.add(rectBox(f, 1.0, y0, c));
+      scene.add(box(w * 0.8, 0.04, 0.03, 0xd9c27a, cx, y0 + 0.5, f.maxZ + 0.01));
+      scene.add(box(w * 0.8, 0.04, 0.03, 0xd9c27a, cx, y0 + 0.8, f.maxZ + 0.01));
       break;
     case "tv":
-      scene.add(rectBox(f, 0.5, 0, c));
-      scene.add(box(w * 0.85, 0.7, 0.08, 0x111318, cx, 0.9, cz));
-      scene.add(box(w * 0.78, 0.6, 0.02, 0x1d2a44, cx, 0.9, cz + 0.05, { emissive: 0x223355 }));
+      scene.add(rectBox(f, 0.5, y0, c));
+      scene.add(box(w * 0.85, 0.7, 0.08, 0x111318, cx, y0 + 0.9, cz));
+      scene.add(box(w * 0.78, 0.6, 0.02, 0x1d2a44, cx, y0 + 0.9, cz + 0.05, { emissive: 0x223355 }));
       break;
     case "shelf":
-      scene.add(rectBox(f, 1.8, 0, c));
-      for (const y of [0.5, 1.0, 1.5]) scene.add(box(w * 0.9, 0.18, 0.1, 0x9a6b3a, cx, y, f.maxZ + 0.02));
+      scene.add(rectBox(f, 1.8, y0, c));
+      for (const y of [0.5, 1.0, 1.5]) scene.add(box(w * 0.9, 0.18, 0.1, 0x9a6b3a, cx, y0 + y, f.maxZ + 0.02));
       break;
     case "tree": {
-      scene.add(box(0.35, 2.2, 0.35, c, cx, 1.1, cz));
+      scene.add(box(0.35, 2.2, 0.35, c, cx, y0 + 1.1, cz));
       const crown = new THREE.Mesh(
         new THREE.IcosahedronGeometry(1.6, 0),
         new THREE.MeshStandardMaterial({ color: 0x243d22, roughness: 1, flatShading: true }),
       );
-      crown.position.set(cx, 3.0, cz);
+      crown.position.set(cx, y0 + 3.0, cz);
       scene.add(crown);
       break;
     }
@@ -186,17 +211,18 @@ function addFurniture(scene: THREE.Scene, f: Furniture): void {
         new THREE.IcosahedronGeometry(Math.max(w, d) * 0.6, 0),
         new THREE.MeshStandardMaterial({ color: c, roughness: 1, flatShading: true }),
       );
-      b.position.set(cx, 0.5, cz);
+      b.position.set(cx, y0 + 0.5, cz);
       scene.add(b);
       break;
     }
     default:
-      scene.add(rectBox(f, f.height ?? 1.1, 0, c));
-      scene.add(box(0.08, 0.6, 0.08, 0x555555, cx, 0.3, cz));
+      scene.add(rectBox(f, f.height ?? 1.1, y0, c));
+      scene.add(box(0.08, 0.6, 0.08, 0x555555, cx, y0 + 0.3, cz));
   }
 }
 
 function addCloset(scene: THREE.Scene, c: Closet): void {
+  const y0 = (c.level ?? 0) * FLOOR_HEIGHT;
   const w = c.maxX - c.minX;
   const d = c.maxZ - c.minZ;
   const cx = (c.minX + c.maxX) / 2;
@@ -205,19 +231,16 @@ function addCloset(scene: THREE.Scene, c: Closet): void {
   const wood = 0x5a3a22;
   const t = 0.06;
   const H = 2.3;
-  // Back, sides, top, bottom: hollow interior.
   const backX = facesPlusX ? c.minX + t / 2 : c.maxX - t / 2;
-  scene.add(box(t, H, d, wood, backX, H / 2, cz));
-  scene.add(box(w, H, t, wood, cx, H / 2, c.minZ + t / 2));
-  scene.add(box(w, H, t, wood, cx, H / 2, c.maxZ - t / 2));
-  scene.add(box(w, t, d, wood, cx, H - t / 2, cz));
-  scene.add(box(w, 0.04, d, 0x3a2414, cx, 0.02, cz));
-  // Dark inside back so the interior reads as a hiding place.
-  scene.add(box(0.01, H - 0.1, d - 0.12, 0x1c120a, backX + (facesPlusX ? t / 2 + 0.006 : -t / 2 - 0.006), H / 2, cz));
-  // Louvered door, hinged at one side and left ajar (swung ~60 degrees open).
+  scene.add(box(t, H, d, wood, backX, y0 + H / 2, cz));
+  scene.add(box(w, H, t, wood, cx, y0 + H / 2, c.minZ + t / 2));
+  scene.add(box(w, H, t, wood, cx, y0 + H / 2, c.maxZ - t / 2));
+  scene.add(box(w, t, d, wood, cx, y0 + H - t / 2, cz));
+  scene.add(box(w, 0.04, d, 0x3a2414, cx, y0 + 0.02, cz));
+  scene.add(box(0.01, H - 0.1, d - 0.12, 0x1c120a, backX + (facesPlusX ? t / 2 + 0.006 : -t / 2 - 0.006), y0 + H / 2, cz));
   const fx = facesPlusX ? c.maxX : c.minX;
   const door = new THREE.Group();
-  door.position.set(fx, 0, c.minZ);
+  door.position.set(fx, y0, c.minZ);
   const sign = facesPlusX ? 1 : -1;
   door.rotation.y = sign * 1.05;
   const panel = new THREE.Group();
@@ -242,6 +265,7 @@ interface CabinetView {
 /** Cabinet: hollow wooden cupboard with a swinging door (starts closed). */
 function addCabinet(scene: THREE.Scene, st: CabinetState): CabinetView {
   const c: Cabinet = st.cabinet;
+  const y0 = (c.level ?? 0) * FLOOR_HEIGHT;
   const w = c.maxX - c.minX;
   const d = c.maxZ - c.minZ;
   const cx = (c.minX + c.maxX) / 2;
@@ -249,32 +273,29 @@ function addCabinet(scene: THREE.Scene, st: CabinetState): CabinetView {
   const col = c.color ?? 0x6b4528;
   const H = 1.05;
   const t = 0.04;
-  const alongX = c.face === "+z" || c.face === "-z"; // door spans x
-  // Body panels leaving the front open.
-  scene.add(box(w, t, d, col, cx, t / 2, cz));
-  scene.add(box(w, t, d, col, cx, H - t / 2, cz));
+  const alongX = c.face === "+z" || c.face === "-z";
+  scene.add(box(w, t, d, col, cx, y0 + t / 2, cz));
+  scene.add(box(w, t, d, col, cx, y0 + H - t / 2, cz));
   if (alongX) {
-    scene.add(box(t, H, d, col, c.minX + t / 2, H / 2, cz));
-    scene.add(box(t, H, d, col, c.maxX - t / 2, H / 2, cz));
+    scene.add(box(t, H, d, col, c.minX + t / 2, y0 + H / 2, cz));
+    scene.add(box(t, H, d, col, c.maxX - t / 2, y0 + H / 2, cz));
     const bz = c.face === "-z" ? c.maxZ - t / 2 : c.minZ + t / 2;
-    scene.add(box(w, H, t, 0x241a12, cx, H / 2, bz));
-    // middle shelf
-    scene.add(box(w - 2 * t, 0.025, d - 2 * t, col, cx, H * 0.55, cz));
+    scene.add(box(w, H, t, 0x241a12, cx, y0 + H / 2, bz));
+    scene.add(box(w - 2 * t, 0.025, d - 2 * t, col, cx, y0 + H * 0.55, cz));
   } else {
-    scene.add(box(w, H, t, col, cx, H / 2, c.minZ + t / 2));
-    scene.add(box(w, H, t, col, cx, H / 2, c.maxZ - t / 2));
+    scene.add(box(w, H, t, col, cx, y0 + H / 2, c.minZ + t / 2));
+    scene.add(box(w, H, t, col, cx, y0 + H / 2, c.maxZ - t / 2));
     const bx = c.face === "-x" ? c.maxX - t / 2 : c.minX + t / 2;
-    scene.add(box(t, H, d, 0x241a12, bx, H / 2, cz));
-    scene.add(box(w - 2 * t, 0.025, d - 2 * t, col, cx, H * 0.55, cz));
+    scene.add(box(t, H, d, 0x241a12, bx, y0 + H / 2, cz));
+    scene.add(box(w - 2 * t, 0.025, d - 2 * t, col, cx, y0 + H * 0.55, cz));
   }
-  // Door hinged on one edge of the front face.
   const pivot = new THREE.Group();
   const dt = 0.035;
   let baseRot: number;
   let sign: number;
   if (alongX) {
     const fz = c.face === "-z" ? c.minZ - dt / 2 : c.maxZ + dt / 2;
-    pivot.position.set(c.minX, 0, fz);
+    pivot.position.set(c.minX, y0, fz);
     const doorW = w;
     pivot.add(box(doorW, H - 0.04, dt, col, doorW / 2, H / 2, 0));
     pivot.add(box(doorW - 0.16, H - 0.24, 0.01, 0x000000, doorW / 2, H / 2, c.face === "-z" ? -dt / 2 - 0.004 : dt / 2 + 0.004));
@@ -284,7 +305,7 @@ function addCabinet(scene: THREE.Scene, st: CabinetState): CabinetView {
     sign = c.face === "-z" ? -1 : 1;
   } else {
     const fx = c.face === "-x" ? c.minX - dt / 2 : c.maxX + dt / 2;
-    pivot.position.set(fx, 0, c.minZ);
+    pivot.position.set(fx, y0, c.minZ);
     pivot.rotation.y = Math.PI / 2;
     baseRot = Math.PI / 2;
     const doorW = d;
@@ -297,9 +318,61 @@ function addCabinet(scene: THREE.Scene, st: CabinetState): CabinetView {
   return { state: st, pivot, baseRot, sign };
 }
 
+/** Wooden staircase with solid risers/treads and side handrails. */
+function addStaircase(scene: THREE.Scene, s: Staircase): void {
+  const n = s.steps ?? 12;
+  const w = s.maxX - s.minX;
+  const d = s.maxZ - s.minZ;
+  const cx = (s.minX + s.maxX) / 2;
+  const cz = (s.minZ + s.maxZ) / 2;
+  const alongX = s.ascend === "+x" || s.ascend === "-x";
+  const run = alongX ? w : d;
+  const width = alongX ? d : w;
+  const stepRun = run / n;
+  const stepRise = FLOOR_HEIGHT / n;
+  const woodColor = s.color ?? 0x754c2c;
+  const treadColor = 0x8f623d;
+  const railColor = 0x52341d;
+
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n;
+    const h = (i + 1) * stepRise;
+    let sx = cx;
+    let sz = cz;
+    if (s.ascend === "+x") sx = s.minX + t * run;
+    else if (s.ascend === "-x") sx = s.maxX - t * run;
+    else if (s.ascend === "+z") sz = s.minZ + t * run;
+    else sz = s.maxZ - t * run;
+    // Solid step block (riser support) + lighter wood tread cap
+    scene.add(box(alongX ? stepRun : width - 0.08, h - 0.04, alongX ? width - 0.08 : stepRun, woodColor, sx, (h - 0.04) / 2, sz));
+    scene.add(box(alongX ? stepRun + 0.03 : width, 0.05, alongX ? width : stepRun + 0.03, treadColor, sx, h - 0.025, sz));
+  }
+
+  // Side handrails sloping along both edges of the staircase
+  const slopeLen = Math.hypot(run, FLOOR_HEIGHT);
+  const angle = Math.atan2(FLOOR_HEIGHT, run);
+  const sign = s.ascend === "+x" || s.ascend === "+z" ? 1 : -1;
+  const railMat = new THREE.MeshStandardMaterial({ color: railColor, roughness: 0.75 });
+  for (const side of [-1, 1]) {
+    const rail = new THREE.Mesh(
+      new THREE.BoxGeometry(alongX ? slopeLen : 0.07, 0.07, alongX ? 0.07 : slopeLen),
+      railMat,
+    );
+    if (alongX) {
+      rail.position.set(cx, FLOOR_HEIGHT / 2 + 0.9, cz + side * (width / 2 - 0.04));
+      rail.rotation.z = sign * angle;
+    } else {
+      rail.position.set(cx + side * (width / 2 - 0.04), FLOOR_HEIGHT / 2 + 0.9, cz);
+      rail.rotation.x = -sign * angle;
+    }
+    scene.add(rail);
+  }
+}
+
 function doorPivot(door: Door): THREE.Group {
+  const y0 = (door.level ?? 0) * FLOOR_HEIGHT;
   const pivot = new THREE.Group();
-  pivot.position.set(door.hinge.x, 0, door.hinge.z);
+  pivot.position.set(door.hinge.x, y0, door.hinge.z);
   const dir = AXIS_DIR[door.axis];
   const t = door.thickness ?? 0.08;
   const alongX = Math.abs(dir.x) > 0.5;
@@ -313,12 +386,10 @@ function doorPivot(door: Door): THREE.Group {
     (dir.z * door.width) / 2,
   );
   pivot.add(panel);
-  // Handle
   const hx = dir.x * (door.width - 0.15);
   const hz = dir.z * (door.width - 0.15);
   pivot.add(box(0.06, 0.06, 0.06, 0xd9c27a, hx, 1.05, hz, { emissive: 0x3a3010 }));
   if (door.locked) {
-    // Small padlock plate so the basement door reads as locked.
     pivot.add(box(alongX ? 0.18 : t + 0.04, 0.22, alongX ? t + 0.04 : 0.18, 0xc9a23a, hx, 1.3, hz));
   }
   return pivot;
@@ -326,11 +397,6 @@ function doorPivot(door: Door): THREE.Group {
 
 const frameTextureLoader = new THREE.TextureLoader();
 
-/**
- * A 3D wooden picture frame: backing, 4 border bars, and the artwork plane
- * set slightly in front of the backing so nothing z-fights. Built facing +z,
- * then turned by `rotY` so the picture faces into the room.
- */
 function wallFrame(f: WallFrameConfig): THREE.Group {
   const g = new THREE.Group();
   const border = 0.07;
@@ -339,12 +405,10 @@ function wallFrame(f: WallFrameConfig): THREE.Group {
   const outerH = f.height + border * 2;
   const wood = new THREE.MeshStandardMaterial({ color: f.frameColor ?? 0x5a3418, roughness: 0.55 });
 
-  // Backing: starts a few mm off the wall.
   const backing = new THREE.Mesh(new THREE.BoxGeometry(outerW, outerH, 0.02), wood);
   backing.position.z = 0.004 + 0.01;
   g.add(backing);
 
-  // Four border bars, standing proud of the backing.
   const barZ = 0.004 + depth / 2;
   for (const sy of [-1, 1]) {
     const bar = new THREE.Mesh(new THREE.BoxGeometry(outerW, border, depth), wood);
@@ -357,17 +421,14 @@ function wallFrame(f: WallFrameConfig): THREE.Group {
     g.add(bar);
   }
 
-  // Artwork, just in front of the backing (backing front face is at z = 0.024).
   const texture = frameTextureLoader.load(f.imageUrl);
   texture.colorSpace = THREE.SRGBColorSpace;
   const art = new THREE.Mesh(
     new THREE.PlaneGeometry(f.width, f.height),
-    // Unlit so the cartoon portrait stays bright and readable in the dim evening light.
     new THREE.MeshBasicMaterial({ map: texture }),
   );
   art.position.z = 0.03;
   g.add(art);
-
 
   g.position.set(f.x, f.y, f.z);
   g.rotation.y = f.rotY;
@@ -377,25 +438,25 @@ function wallFrame(f: WallFrameConfig): THREE.Group {
 
 /**
  * Which house lights are switched on. Each house gets a moody mix: some porch
- * lights on, some off, and some interior rooms lit while others are dark.
- * Values are listed in the order of that house's lamps (porch lamp last).
+ * lights on, some off, and some interior rooms (ground & 2nd floor) lit while
+ * others are dark.
  */
 export const HOUSE_LIGHTS: Record<string, boolean[]> = {
-  // 14 Maple Lane: porch on, living room + kitchen on, bedroom dark.
+  // 14 Maple Lane (1-story): porch on, living room + kitchen on, bedroom dark.
   house1: [true, true, false, true],
-  // 27 Cedar Court: porch off, a couple of rooms lit, the rest dark.
-  house2: [true, false, false, true, false, false],
-  // 88 Shadow Hill: porch on, grand hall lit, most side rooms dark.
-  house3: [true, false, true, false, false, true, true],
-  // 9 Willow Bend: porch off, living room lit, kitchen + bedroom dark.
-  house4: [true, false, false, false],
-  // 52 Birch Lane: porch on, mostly lit but one dark room.
-  house5: [false, true, true, false, true, true],
-  // 120 Hollow Oak Drive: porch off and almost everything dark (creepy).
-  house6: [false, false, true, false, false, false, false],
+  // 27 Cedar Court (2-story): porch off, mix of lit/dark downstairs & upstairs.
+  house2: [true, false, false, true, false, false, true, false],
+  // 88 Shadow Hill (2-story): porch on, grand hall + upstairs gallery lit, side rooms dark.
+  house3: [true, false, true, false, false, true, true, true, false],
+  // 9 Willow Bend (1-story): porch off, parlor + bedroom lit, kitchen + sunroom dark.
+  house4: [true, false, true, false, false],
+  // 52 Birch Lane (1-story): porch on, great room + kitchen lit, bedroom wing dark.
+  house5: [false, true, true, true],
+  // 120 Hollow Oak Drive (2-story): porch off, moody dim interior with upstairs study lit.
+  house6: [false, true, false, false, false, false, true, false],
 };
 
-/** Which exterior windows glow, per house (cycled if a house has more windows). */
+/** Legacy window pattern table (retained for compatibility with lights tests). */
 export const HOUSE_WINDOWS: Record<string, boolean[]> = {
   house1: [true, false, true],
   house2: [false, true, false, false],
@@ -433,31 +494,251 @@ export function houseLampStates(house: HouseConfig): Map<Lamp, boolean> {
   return out;
 }
 
+/** Build a real see-through window frame, sill, mullions, and translucent glass pane. */
+function addWindowAssembly(
+  scene: THREE.Scene,
+  o: WindowOpening,
+  wallThick: number,
+  glassMat: THREE.MeshStandardMaterial,
+  trimMat: THREE.MeshStandardMaterial,
+): void {
+  const y0 = o.level * FLOOR_HEIGHT;
+  const h = o.topY - o.sillY;
+  const midY = y0 + (o.sillY + o.topY) / 2;
+  const w = o.width;
+  const frameT = 0.065;
+  const depth = wallThick + 0.05;
+
+  const mkTrim = (bw: number, bh: number, bd: number, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), trimMat);
+    m.position.set(x, y, z);
+    scene.add(m);
+  };
+
+  if (o.alongX) {
+    // Protruding sill + head trim
+    mkTrim(w + 0.16, frameT, depth + 0.06, o.x, y0 + o.sillY + frameT / 2, o.z);
+    mkTrim(w + 0.12, frameT, depth, o.x, y0 + o.topY - frameT / 2, o.z);
+    // Left & right jambs
+    mkTrim(frameT, h, depth, o.x - w / 2 + frameT / 2, midY, o.z);
+    mkTrim(frameT, h, depth, o.x + w / 2 - frameT / 2, midY, o.z);
+    // Cross mullions
+    mkTrim(0.035, h - frameT, 0.04, o.x, midY, o.z);
+    mkTrim(w - frameT, 0.035, 0.04, o.x, midY + 0.05, o.z);
+    // Translucent glass pane
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - frameT, h - frameT), glassMat);
+    glass.position.set(o.x, midY, o.z);
+    scene.add(glass);
+  } else {
+    mkTrim(depth + 0.06, frameT, w + 0.16, o.x, y0 + o.sillY + frameT / 2, o.z);
+    mkTrim(depth, frameT, w + 0.12, o.x, y0 + o.topY - frameT / 2, o.z);
+    mkTrim(depth, h, frameT, o.x, midY, o.z - w / 2 + frameT / 2);
+    mkTrim(depth, h, frameT, o.x, midY, o.z + w / 2 - frameT / 2);
+    mkTrim(0.04, h - frameT, 0.035, o.x, midY, o.z);
+    mkTrim(0.04, 0.035, w - frameT, o.x, midY + 0.05, o.z);
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(w - frameT, h - frameT), glassMat);
+    glass.rotation.y = Math.PI / 2;
+    glass.position.set(o.x, midY, o.z);
+    scene.add(glass);
+  }
+}
+
+/** Render one of 6 distinct roof silhouettes above a house footprint. */
+function addRoof(
+  scene: THREE.Scene,
+  hx0: number,
+  hx1: number,
+  hz0: number,
+  hz1: number,
+  baseY: number,
+  style: RoofStyle,
+  roofColor: number,
+  wallColor: number,
+): void {
+  const rw = hx1 - hx0 + 0.8;
+  const rd = hz1 - hz0 + 0.8;
+  const rcx = (hx0 + hx1) / 2;
+  const rcz = (hz0 + hz1) / 2;
+  const roofMat = new THREE.MeshStandardMaterial({ color: roofColor, roughness: 0.9 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x3a2d2a, roughness: 0.85 });
+
+  // Ceiling / cornice slab at the top of the highest story
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.28, rd), trimMat);
+  cornice.position.set(rcx, baseY + 0.14, rcz);
+  scene.add(cornice);
+
+  if (style === "flat-modern") {
+    // Sleek modern flat roof with wide overhanging fascia + glowing skylight bar
+    scene.add(box(rw + 1.0, 0.26, rd + 1.0, roofColor, rcx, baseY + 0.38, rcz));
+    scene.add(box(rw + 1.06, 0.09, rd + 1.06, 0xd8dce2, rcx, baseY + 0.25, rcz));
+    scene.add(box(rw * 0.42, 0.28, rd * 0.32, 0x384454, rcx, baseY + 0.62, rcz));
+    return;
+  }
+
+  if (style === "hip") {
+    // 4-sided sloped hip roof (stepped tapered frustum) + chimney
+    const rise = Math.min(2.6, Math.min(rw, rd) * 0.22);
+    const layers = 6;
+    for (let i = 0; i < layers; i++) {
+      const f0 = i / layers;
+      const f1 = (i + 1) / layers;
+      const inset = f0 * Math.min(rw, rd) * 0.34;
+      const ly = baseY + 0.28 + ((f0 + f1) / 2) * rise;
+      scene.add(box(rw - inset * 2, rise / layers + 0.04, rd - inset * 2, roofColor, rcx, ly, rcz));
+    }
+    scene.add(box(0.8, 1.5, 0.8, 0x5c3d32, rcx + rw * 0.24, baseY + rise * 0.7 + 0.6, rcz - rd * 0.18));
+    return;
+  }
+
+  if (style === "mansard") {
+    // Steep dark French mansard roof with flat crown & twin gothic chimneys
+    const rise = 2.1;
+    const layers = 5;
+    for (let i = 0; i < layers; i++) {
+      const f = i / layers;
+      const inset = f * 1.1;
+      scene.add(box(rw - inset * 2, rise / layers + 0.04, rd - inset * 2, roofColor, rcx, baseY + 0.28 + (i + 0.5) * (rise / layers), rcz));
+    }
+    // Crown railing trim
+    scene.add(box(rw - 2.1, 0.14, rd - 2.1, 0x1b1720, rcx, baseY + 0.28 + rise + 0.07, rcz));
+    for (const sx of [-1, 1]) {
+      scene.add(box(0.85, 2.0, 0.85, 0x4a383c, rcx + sx * (rw * 0.28), baseY + rise + 0.6, rcz - rd * 0.15));
+    }
+    return;
+  }
+
+  if (style === "gambrel") {
+    // Two-slope barn/Victorian gambrel roof (steep lower slope, gentler upper slope)
+    const halfD = rd / 2;
+    const lowerRise = 1.35;
+    const upperRise = 1.05;
+    const kneeD = halfD * 0.52;
+    for (const side of [-1, 1]) {
+      // Steep lower skirt
+      const lowerRun = halfD - kneeD;
+      const lLen = Math.hypot(lowerRun, lowerRise) + 0.15;
+      const lSlope = Math.atan2(lowerRise, lowerRun);
+      const lower = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, lLen), roofMat);
+      lower.rotation.x = side * lSlope;
+      lower.position.set(rcx, baseY + 0.28 + lowerRise / 2, rcz + side * (kneeD + lowerRun / 2));
+      scene.add(lower);
+      // Gentler upper slope
+      const uLen = Math.hypot(kneeD, upperRise) + 0.18;
+      const uSlope = Math.atan2(upperRise, kneeD);
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, uLen), roofMat);
+      upper.rotation.x = side * uSlope;
+      upper.position.set(rcx, baseY + 0.28 + lowerRise + upperRise / 2, rcz + side * (kneeD / 2));
+      scene.add(upper);
+    }
+    const gShape = new THREE.Shape();
+    gShape.moveTo(-halfD + 0.2, 0);
+    gShape.lineTo(-kneeD, lowerRise);
+    gShape.lineTo(0, lowerRise + upperRise - 0.05);
+    gShape.lineTo(kneeD, lowerRise);
+    gShape.lineTo(halfD - 0.2, 0);
+    gShape.closePath();
+    const gGeo = new THREE.ExtrudeGeometry(gShape, { depth: 0.2, bevelEnabled: false });
+    const gMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9 });
+    for (const x of [hx0 - 0.2, hx1]) {
+      const m = new THREE.Mesh(gGeo, gMat);
+      m.rotation.y = Math.PI / 2;
+      m.position.set(x + 0.2, baseY + 0.28, rcz);
+      scene.add(m);
+    }
+    scene.add(box(0.85, 1.8, 0.85, 0x5c362e, rcx - rw * 0.24, baseY + lowerRise + upperRise + 0.4, rcz - rd * 0.1));
+    return;
+  }
+
+  if (style === "saltbox") {
+    // Asymmetric saltbox roof: peak shifted off-center for a cozy cottage profile
+    const halfD = rd / 2;
+    const peakOffset = -halfD * 0.25;
+    const rise = 2.2;
+    const runA = halfD + peakOffset;
+    const runB = halfD - peakOffset;
+    const lenA = Math.hypot(runA, rise) + 0.2;
+    const lenB = Math.hypot(runB, rise) + 0.2;
+    const slabA = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, lenA), roofMat);
+    slabA.rotation.x = -Math.atan2(rise, runA);
+    slabA.position.set(rcx, baseY + 0.28 + rise / 2, rcz - halfD + runA / 2);
+    scene.add(slabA);
+    const slabB = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, lenB), roofMat);
+    slabB.rotation.x = Math.atan2(rise, runB);
+    slabB.position.set(rcx, baseY + 0.28 + rise / 2, rcz + peakOffset + runB / 2);
+    scene.add(slabB);
+
+    const sShape = new THREE.Shape();
+    sShape.moveTo(-halfD + 0.2, 0);
+    sShape.lineTo(halfD - 0.2, 0);
+    sShape.lineTo(-peakOffset, rise - 0.05);
+    sShape.closePath();
+    const sGeo = new THREE.ExtrudeGeometry(sShape, { depth: 0.2, bevelEnabled: false });
+    const sMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9 });
+    for (const x of [hx0 - 0.2, hx1]) {
+      const m = new THREE.Mesh(sGeo, sMat);
+      m.rotation.y = Math.PI / 2;
+      m.position.set(x + 0.2, baseY + 0.28, rcz);
+      scene.add(m);
+    }
+    scene.add(box(0.8, 1.5, 0.8, 0x6e4132, rcx + rw * 0.22, baseY + rise * 0.65 + 0.6, rcz + peakOffset));
+    return;
+  }
+
+  // Default: classic gable roof
+  const halfD = rd / 2;
+  const rise = Math.min(2.4, halfD * 0.34);
+  const slope = Math.atan2(rise, halfD);
+  const slabLen = Math.hypot(halfD, rise) + 0.2;
+  for (const side of [-1, 1]) {
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, slabLen), roofMat);
+    slab.rotation.x = side * slope;
+    slab.position.set(rcx, baseY + 0.28 + rise / 2, rcz + side * (halfD / 2));
+    scene.add(slab);
+  }
+  const gableShape = new THREE.Shape();
+  gableShape.moveTo(-halfD + 0.2, 0);
+  gableShape.lineTo(halfD - 0.2, 0);
+  gableShape.lineTo(0, rise - 0.05);
+  gableShape.closePath();
+  const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.2, bevelEnabled: false });
+  const gableMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.9 });
+  for (const x of [hx0 - 0.2, hx1]) {
+    const m = new THREE.Mesh(gableGeo, gableMat);
+    m.rotation.y = Math.PI / 2;
+    m.position.set(x + 0.2, baseY + 0.28, rcz);
+    scene.add(m);
+  }
+  scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, rcx + rw * 0.28, baseY + rise * 0.6 + 0.6, rcz - rd * 0.22));
+}
+
 export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: CabinetState[] = []): World {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1a1d36);
   scene.fog = house.lots ? new THREE.Fog(0x1f2138, 40, 150) : new THREE.Fog(0x1f2138, 22, 60);
 
   // Night light: cool moonlit sky, low ambient, plus warm lamps inside.
-  // Kept dim so rooms with their lights off are genuinely dark (use the flashlight!).
-  scene.add(new THREE.HemisphereLight(0x6f7fb8, 0x2a241c, house.lots ? 0.34 : 0.75));
-  const moon = new THREE.DirectionalLight(0x9fb0e6, house.lots ? 0.26 : 0.55);
+  scene.add(new THREE.HemisphereLight(0x6f7fb8, 0x2a241c, house.lots ? 0.36 : 0.75));
+  const moon = new THREE.DirectionalLight(0x9fb0e6, house.lots ? 0.28 : 0.55);
   moon.position.set(-12, 18, 20);
   scene.add(moon);
+
   const lampStates = houseLampStates(house);
-  // Neighborhood: at most two real PointLights per house (one interior + the porch
-  // light) to stay within iPhone WebGL light limits; every other lamp is an
-  // emissive shade. Lamps that are switched off are dark shades with no light.
+  // Keep real PointLights lean (max 2 per house) to stay smooth on iPhone Safari.
   const litLamps = new Set<Lamp>();
   if (house.lots) {
     for (const lot of house.lots) {
       const inside = house.lamps.filter(
         (l) => l.x >= lot.lot.minX && l.x <= lot.lot.maxX && l.z >= lot.lot.minZ && l.z <= lot.lot.maxZ && lampStates.get(l) !== false,
       );
-      const interior = inside.filter((l) => !isPorchLamp(l)).sort((a, b) => b.intensity - a.intensity)[0];
-      if (interior) litLamps.add(interior);
+      const interior0 = inside.filter((l) => !isPorchLamp(l) && (l.level ?? 0) === 0).sort((a, b) => b.intensity - a.intensity)[0];
+      const interior1 = inside.filter((l) => !isPorchLamp(l) && (l.level ?? 0) === 1).sort((a, b) => b.intensity - a.intensity)[0];
       const porch = inside.find((l) => isPorchLamp(l));
-      if (porch) litLamps.add(porch);
+      if (interior0) litLamps.add(interior0);
+      if (interior1) litLamps.add(interior1);
+      else if (porch) litLamps.add(porch);
+      // If a 2-story house has both interior0 & interior1 lit, keep those 2 (porch still glows via emissive shade);
+      // if only one interior is lit, also light the porch.
+      if (!interior0 && porch) litLamps.add(porch);
     }
   } else {
     for (const l of house.lamps) litLamps.add(l);
@@ -466,11 +747,10 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
     const on = lampStates.get(l) !== false;
     if (on && litLamps.has(l)) {
       const porch = isPorchLamp(l);
-      const p = new THREE.PointLight(l.color, porch ? l.intensity * 1.4 : l.intensity, house.lots ? Math.max(l.distance, porch ? 9 : 14) : l.distance, 1.6);
+      const p = new THREE.PointLight(l.color, porch ? l.intensity * 1.4 : l.intensity, house.lots ? Math.max(l.distance, porch ? 9 : 15) : l.distance, 1.6);
       p.position.set(l.x, l.y, l.z);
       scene.add(p);
     }
-    // Lamp shade (glowing when on, dull and dark when switched off)
     if (on) scene.add(box(0.35, 0.18, 0.35, 0xffe2b0, l.x, l.y + 0.15, l.z, { emissive: 0xffc070 }));
     else scene.add(box(0.35, 0.18, 0.35, 0x4a443c, l.x, l.y + 0.15, l.z));
   }
@@ -484,24 +764,48 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
   ground.position.y = -0.02;
   scene.add(ground);
 
-  // Floors
+  // Floors (ground floor & 2nd floor with stairwell cutouts)
+  const allStairs = house.stairs ?? [];
   for (const r of house.rooms) {
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ),
-      new THREE.MeshStandardMaterial({ color: FLOOR_COLORS[r.floor], roughness: 0.9 }),
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set((r.minX + r.maxX) / 2, r.floor === "porch" ? 0.06 : 0.01, (r.minZ + r.maxZ) / 2);
-    scene.add(floor);
+    const lv = r.level ?? 0;
+    if (lv === 0) {
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(r.maxX - r.minX, r.maxZ - r.minZ),
+        new THREE.MeshStandardMaterial({ color: FLOOR_COLORS[r.floor], roughness: 0.9 }),
+      );
+      floor.rotation.x = -Math.PI / 2;
+      floor.position.set((r.minX + r.maxX) / 2, r.floor === "porch" ? 0.06 : 0.01, (r.minZ + r.maxZ) / 2);
+      scene.add(floor);
+    } else {
+      // Subtract any staircase footprints from this 2nd-floor room slab.
+      let pieces: Rect[] = [{ minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ }];
+      for (const s of allStairs) {
+        pieces = pieces.flatMap((p) => subtractRect(p, s));
+      }
+      for (const p of pieces) {
+        // Structural ceiling/floor slab (y = WALL_HEIGHT .. FLOOR_HEIGHT)
+        scene.add(rectBox(p, FLOOR_HEIGHT - WALL_HEIGHT - 0.02, WALL_HEIGHT, 0xdfd8cc));
+        // Upstairs floor finish on top
+        scene.add(rectBox(p, 0.02, FLOOR_HEIGHT - 0.02, FLOOR_COLORS[r.floor]));
+      }
+    }
   }
-  // Walkway from the gate to the porch
-  // Each house (lot) gets its own walkway, steps, and roof.
-  const groups: { rooms: typeof house.rooms; doors: Door[]; frontZ: number; houseId: string; south: boolean }[] = house.lots
+
+  // Group rooms & doors per house lot
+  const groups: {
+    rooms: typeof house.rooms;
+    doors: Door[];
+    frontZ: number;
+    houseId: string;
+    south: boolean;
+    stories: 1 | 2;
+    roofStyle: RoofStyle;
+    roofColor?: number;
+  }[] = house.lots
     ? house.lots.map((lot) => ({
         rooms: house.rooms.filter((r) => {
           const cx = (r.minX + r.maxX) / 2;
           const cz = (r.minZ + r.maxZ) / 2;
-          // Lots on opposite sides of the street share x ranges, so also match z.
           return cx >= lot.lot.minX && cx <= lot.lot.maxX && cz >= lot.lot.minZ - 0.5 && cz <= lot.lot.maxZ + 0.5;
         }),
         doors: house.doors.filter(
@@ -514,14 +818,28 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
         frontZ: lot.lot.maxZ,
         houseId: lot.houseId,
         south: lot.side === "south",
+        stories: lot.stories,
+        roofStyle: lot.roofStyle,
+        roofColor: lot.roofColor,
       }))
-    : [{ rooms: house.rooms, doors: house.doors, frontZ: house.bounds.maxZ, houseId: house.id, south: false }];
+    : [
+        {
+          rooms: house.rooms,
+          doors: house.doors,
+          frontZ: house.bounds.maxZ,
+          houseId: house.id,
+          south: false,
+          stories: house.stories ?? 1,
+          roofStyle: house.roofStyle ?? "gable",
+          roofColor: house.roofColor,
+        },
+      ];
+
   for (const g of groups) {
     const porch = g.rooms.find((r) => r.floor === "porch");
     const frontDoor = g.doors.find((d) => d.id === "front" || d.id.endsWith(":front"));
     const pathX = frontDoor ? frontDoor.hinge.x + frontDoor.width / 2 : 0;
     if (g.south) {
-      // Across the street: the porch faces -z, toward the south sidewalk.
       const porchFront = porch ? porch.minZ : house.street!.southFrontZ;
       const endZ = house.street!.farSidewalkEndZ;
       scene.add(box(1.6, 0.03, Math.max(1, porchFront - endZ - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + endZ) / 2));
@@ -530,161 +848,169 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
       const porchFront = porch ? porch.maxZ : g.frontZ;
       const endZ = house.street ? house.street.sidewalkEndZ : g.frontZ;
       scene.add(box(1.6, 0.03, Math.max(1, endZ - porchFront - 0.3), 0x8d8a80, pathX, 0.015, (porchFront + endZ) / 2));
-      // Porch steps
       scene.add(box(2.0, 0.06, 0.4, 0x6a4c32, pathX, 0.03, porchFront + 0.2));
     }
   }
 
-  // Walls and fences
+  // Real see-through window cutouts on exterior walls (ground & 2nd floor)
+  const windowOpenings = computeWallWindows(house);
+  const windowsByWall = groupWindowsByWall(windowOpenings);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0xaad0f5,
+    transparent: true,
+    opacity: 0.22,
+    roughness: 0.15,
+    metalness: 0.1,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.75 });
+
+  // Walls, fences, railings, and see-through window cutouts
   for (const w of house.walls) {
+    const y0 = (w.level ?? 0) * FLOOR_HEIGHT;
     if (w.kind === "fence") {
       const alongX = w.maxX - w.minX > w.maxZ - w.minZ;
       const len = alongX ? w.maxX - w.minX : w.maxZ - w.minZ;
       const cx = (w.minX + w.maxX) / 2;
       const cz = (w.minZ + w.maxZ) / 2;
       const color = w.color ?? 0x8a6a48;
-      scene.add(box(alongX ? len : 0.06, 0.12, alongX ? 0.06 : len, color, cx, 0.95, cz));
-      scene.add(box(alongX ? len : 0.06, 0.12, alongX ? 0.06 : len, color, cx, 0.5, cz));
+      scene.add(box(alongX ? len : 0.06, 0.12, alongX ? 0.06 : len, color, cx, y0 + 0.95, cz));
+      scene.add(box(alongX ? len : 0.06, 0.12, alongX ? 0.06 : len, color, cx, y0 + 0.5, cz));
       const n = Math.max(1, Math.round(len / 0.35));
       for (let i = 0; i <= n; i++) {
         const t = i / n;
         const x = alongX ? w.minX + t * len : cx;
         const z = alongX ? cz : w.minZ + t * len;
-        scene.add(box(0.12, 1.2, 0.12, color, x, 0.6, z));
+        scene.add(box(0.12, 1.2, 0.12, color, x, y0 + 0.6, z));
       }
     } else if (w.kind === "low") {
-      // Porch railing: thin top rail on small posts.
       const alongX = w.maxX - w.minX > w.maxZ - w.minZ;
       const len = alongX ? w.maxX - w.minX : w.maxZ - w.minZ;
       const cx = (w.minX + w.maxX) / 2;
       const cz = (w.minZ + w.maxZ) / 2;
       const color = w.color ?? 0xe8e0d0;
-      scene.add(box(alongX ? len : 0.1, 0.08, alongX ? 0.1 : len, color, cx, 0.95, cz));
+      scene.add(box(alongX ? len : 0.1, 0.08, alongX ? 0.1 : len, color, cx, y0 + 0.95, cz));
       const n = Math.max(1, Math.round(len / 0.4));
       for (let i = 0; i <= n; i++) {
         const t = i / n;
-        scene.add(box(0.07, 0.9, 0.07, color, alongX ? w.minX + t * len : cx, 0.5, alongX ? cz : w.minZ + t * len));
+        scene.add(box(0.07, 0.9, 0.07, color, alongX ? w.minX + t * len : cx, y0 + 0.5, alongX ? cz : w.minZ + t * len));
       }
     } else if (w.id.startsWith("boundary-")) {
       // Invisible neighborhood edge: collision only.
     } else {
-      scene.add(rectBox(w, WALL_HEIGHT, 0, w.color ?? 0xcdbfa6));
-      // Baseboard
-      const b = rectBox(w, 0.12, 0, 0x5a4636);
-      b.scale.set(1.02, 1, 1.02);
-      scene.add(b);
+      const col = w.color ?? 0xcdbfa6;
+      const wins = windowsByWall.get(w.id);
+      if (!wins || wins.length === 0) {
+        scene.add(rectBox(w, WALL_HEIGHT, y0, col));
+        const b = rectBox(w, 0.12, y0, 0x5a4636);
+        b.scale.set(1.02, 1, 1.02);
+        scene.add(b);
+      } else {
+        // Slice exterior wall around each real window opening.
+        const alongX = w.maxX - w.minX > w.maxZ - w.minZ;
+        const wallThick = alongX ? w.maxZ - w.minZ : w.maxX - w.minX;
+        let cursor = alongX ? w.minX : w.minZ;
+        const wallEnd = alongX ? w.maxX : w.maxZ;
+        for (const o of wins) {
+          const wStart = o.center - o.width / 2;
+          const wEnd = o.center + o.width / 2;
+          // Solid pillar before window
+          if (wStart > cursor + 0.01) {
+            const seg: Rect = alongX
+              ? { minX: cursor, maxX: wStart, minZ: w.minZ, maxZ: w.maxZ }
+              : { minX: w.minX, maxX: w.maxX, minZ: cursor, maxZ: wStart };
+            scene.add(rectBox(seg, WALL_HEIGHT, y0, col));
+          }
+          // Sill wall below window + header wall above window
+          const winSeg: Rect = alongX
+            ? { minX: wStart, maxX: wEnd, minZ: w.minZ, maxZ: w.maxZ }
+            : { minX: w.minX, maxX: w.maxX, minZ: wStart, maxZ: wEnd };
+          scene.add(rectBox(winSeg, o.sillY, y0, col));
+          scene.add(rectBox(winSeg, WALL_HEIGHT - o.topY, y0 + o.topY, col));
+          // Window frame, mullions, and translucent glass
+          addWindowAssembly(scene, o, wallThick, glassMat, trimMat);
+          cursor = wEnd;
+        }
+        // Solid pillar after last window
+        if (wallEnd > cursor + 0.01) {
+          const seg: Rect = alongX
+            ? { minX: cursor, maxX: wallEnd, minZ: w.minZ, maxZ: w.maxZ }
+            : { minX: w.minX, maxX: w.maxX, minZ: cursor, maxZ: wallEnd };
+          scene.add(rectBox(seg, WALL_HEIGHT, y0, col));
+        }
+        // Baseboard along full length
+        const b = rectBox(w, 0.12, y0, 0x5a4636);
+        b.scale.set(1.02, 1, 1.02);
+        scene.add(b);
+      }
     }
   }
 
   // Door frames (lintels above each doorway)
   for (const d of house.doors) {
+    const y0 = (d.level ?? 0) * FLOOR_HEIGHT;
     const dir = AXIS_DIR[d.axis];
     const alongX = Math.abs(dir.x) > 0.5;
     const cx = d.hinge.x + (dir.x * d.width) / 2;
     const cz = d.hinge.z + (dir.z * d.width) / 2;
     scene.add(
-      box(alongX ? d.width + 0.2 : 0.26, WALL_HEIGHT - 2.15, alongX ? 0.26 : d.width + 0.2, 0xcdbfa6, cx, 2.15 + (WALL_HEIGHT - 2.15) / 2, cz),
+      box(alongX ? d.width + 0.2 : 0.26, WALL_HEIGHT - 2.15, alongX ? 0.26 : d.width + 0.2, 0xcdbfa6, cx, y0 + 2.15 + (WALL_HEIGHT - 2.15) / 2, cz),
     );
   }
 
-  // Roof sized to each house's footprint
+  // Staircases
+  for (const s of allStairs) addStaircase(scene, s);
+
+  // Roofs, 2nd-story trim bands, and porch roofs sized to each house's footprint
+  const DEFAULT_ROOF_COLORS: Record<string, number> = {
+    house1: 0x3b2c2a,
+    house2: 0x2f3b44,
+    house3: 0x2a2430,
+    house4: 0x5a3826,
+    house5: 0x262d36,
+    house6: 0x2c1e1c,
+  };
   for (const g of groups) {
-  const indoors = g.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
-  const hx0 = Math.min(...indoors.map((r) => r.minX));
-  const hx1 = Math.max(...indoors.map((r) => r.maxX));
-  const hz0 = Math.min(...indoors.map((r) => r.minZ));
-  const hz1 = Math.max(...indoors.map((r) => r.maxZ));
-  const porch = g.rooms.find((r) => r.floor === "porch");
-    const rw = hx1 - hx0 + 0.8;
-    const rd = hz1 - hz0 + 0.8;
-    const rcx = (hx0 + hx1) / 2;
-    const rcz = (hz0 + hz1) / 2;
-    scene.add(box(rw, 0.3, rd, 0x3a2d2a, rcx, WALL_HEIGHT + 0.15, rcz));
-    const ROOF_COLORS: Record<string, number> = { house3: 0x2a2430, house4: 0x4a3a2a, house5: 0x2c3440, house6: 0x3a2420 };
-    const roofMat = new THREE.MeshStandardMaterial({ color: ROOF_COLORS[g.houseId] ?? 0x3b2c2a, roughness: 0.9 });
-    const halfD = rd / 2;
-    const rise = Math.min(2.4, halfD * 0.34);
-    const slope = Math.atan2(rise, halfD);
-    const slabLen = Math.hypot(halfD, rise) + 0.2;
-    for (const side of [-1, 1]) {
-      const slab = new THREE.Mesh(new THREE.BoxGeometry(rw, 0.18, slabLen), roofMat);
-      slab.rotation.x = side * slope;
-      slab.position.set(rcx, WALL_HEIGHT + 0.3 + rise / 2, rcz + side * (halfD / 2));
-      scene.add(slab);
+    const indoors = g.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch" && (r.level ?? 0) === 0);
+    const hx0 = Math.min(...indoors.map((r) => r.minX));
+    const hx1 = Math.max(...indoors.map((r) => r.maxX));
+    const hz0 = Math.min(...indoors.map((r) => r.minZ));
+    const hz1 = Math.max(...indoors.map((r) => r.maxZ));
+    const porch = g.rooms.find((r) => r.floor === "porch");
+    const sampleWall = house.walls.find((w) => w.id.startsWith(g.houseId + ":ext-") || w.id.startsWith("ext-"));
+    const wallColor = sampleWall?.color ?? 0xbdae96;
+    const roofColor = g.roofColor ?? DEFAULT_ROOF_COLORS[g.houseId] ?? 0x3b2c2a;
+    const baseY = g.stories === 2 ? FLOOR_HEIGHT + WALL_HEIGHT : WALL_HEIGHT;
+
+    if (g.stories === 2) {
+      // Decorative exterior belt course: 4 perimeter trim strips so interior stairwells stay completely open!
+      const bw = hx1 - hx0 + 0.65;
+      const bd = hz1 - hz0 + 0.65;
+      const bcx = (hx0 + hx1) / 2;
+      const bcz = (hz0 + hz1) / 2;
+      const by = WALL_HEIGHT + 0.1;
+      const bt = 0.16;
+      scene.add(box(bw, 0.24, bt, 0xe8e0d0, bcx, by, hz0 - 0.26));
+      scene.add(box(bw, 0.24, bt, 0xe8e0d0, bcx, by, hz1 + 0.26));
+      scene.add(box(bt, 0.24, bd, 0xe8e0d0, hx0 - 0.26, by, bcz));
+      scene.add(box(bt, 0.24, bd, 0xe8e0d0, hx1 + 0.26, by, bcz));
     }
-    const gableShape = new THREE.Shape();
-    gableShape.moveTo(-halfD + 0.2, 0);
-    gableShape.lineTo(halfD - 0.2, 0);
-    gableShape.lineTo(0, rise - 0.05);
-    gableShape.closePath();
-    const gableGeo = new THREE.ExtrudeGeometry(gableShape, { depth: 0.2, bevelEnabled: false });
-    for (const x of [hx0 - 0.2, hx1]) {
-      const g = new THREE.Mesh(gableGeo, new THREE.MeshStandardMaterial({ color: 0xbdae96, roughness: 0.9 }));
-      g.rotation.y = Math.PI / 2;
-      g.position.set(x + 0.2, WALL_HEIGHT + 0.3, rcz);
-      scene.add(g);
-    }
-    scene.add(box(0.8, 1.6, 0.8, 0x5a3a30, rcx + rw * 0.28, WALL_HEIGHT + rise * 0.6 + 0.6, rcz - rd * 0.22));
-    // Porch roof and posts
+
+    addRoof(scene, hx0, hx1, hz0, hz1, baseY, g.roofStyle, roofColor, wallColor);
+
     if (porch) {
       const pw = porch.maxX - porch.minX + 0.4;
       const pcx = (porch.minX + porch.maxX) / 2;
       scene.add(box(pw, 0.18, porch.maxZ - porch.minZ + 0.3, 0x3a2d2a, pcx, 2.6, (porch.minZ + porch.maxZ) / 2));
-      for (const x of [porch.minX + 0.1, porch.maxX - 0.1]) scene.add(box(0.16, 2.55, 0.16, 0xe8e0d0, x, 1.3, porch.maxZ - 0.1));
-    }
-
-  }
-
-  // Windows: warm glow on the outside faces of the exterior walls
-  let winIndex = 0;
-  const win = (x: number, y: number, z: number, w: number, h: number, alongX: boolean, lit = true) => {
-    scene.add(box(alongX ? w + 0.16 : 0.08, h + 0.16, alongX ? 0.08 : w + 0.16, 0xe8e0d0, x, y, z));
-    if (lit) scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0xffc878, x, y, z, { emissive: 0xffa94d }));
-    else {
-      // Dark window: the room behind it has its lights off.
-      scene.add(box(alongX ? w : 0.1, h, alongX ? 0.1 : w, 0x141a2c, x, y, z, { emissive: 0x0a0e1c }));
-      // Mullions so dark windows still read as windows.
-      scene.add(box(alongX ? 0.06 : 0.12, h, alongX ? 0.12 : 0.06, 0xe8e0d0, x, y, z));
-      scene.add(box(alongX ? w : 0.12, 0.06, alongX ? 0.12 : w, 0xe8e0d0, x, y, z));
-    }
-  };
-  const indoors = house.rooms.filter((r) => r.floor !== "grass" && r.floor !== "porch");
-  const rcx = 0;
-  const rcz = 0;
-  const doorGaps = house.doors.map((d) => {
-    const dir = AXIS_DIR[d.axis];
-    return { x: d.hinge.x + (dir.x * d.width) / 2, z: d.hinge.z + (dir.z * d.width) / 2 };
-  });
-  for (const w of house.walls) {
-    if (w.kind !== "wall" || !/(^|:)ext-/.test(w.id)) continue;
-    const alongX = w.maxX - w.minX > w.maxZ - w.minZ;
-    const len = alongX ? w.maxX - w.minX : w.maxZ - w.minZ;
-    if (len < 3) continue;
-    const n = Math.max(1, Math.floor(len / 4.5));
-    for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n;
-      const x = alongX ? w.minX + t * len : (w.minX + w.maxX) / 2;
-      const z = alongX ? (w.minZ + w.maxZ) / 2 : w.minZ + t * len;
-      if (doorGaps.some((g) => Math.hypot(g.x - x, g.z - z) < 1.8)) continue;
-      // Push slightly outward from the house center.
-      const lot = house.lots?.find((l) => x >= l.lot.minX - 1 && x <= l.lot.maxX + 1);
-      const ccx = lot ? (lot.lot.minX + lot.lot.maxX) / 2 : rcx;
-      const lotRooms = lot ? house.rooms.filter((r) => (r.minX + r.maxX) / 2 >= lot.lot.minX && (r.minX + r.maxX) / 2 <= lot.lot.maxX && r.floor !== "grass" && r.floor !== "porch") : indoors;
-      const ccz = lotRooms.length ? (Math.min(...lotRooms.map((r) => r.minZ)) + Math.max(...lotRooms.map((r) => r.maxZ))) / 2 : rcz;
-      const ox = alongX ? 0 : x < ccx ? -0.02 : 0.02;
-      const oz = alongX ? (z < ccz ? -0.02 : 0.02) : 0;
-      const hid = lot?.houseId ?? house.id;
-      win(x + ox, 1.6, z + oz, 1.5, 1.15, alongX, windowLit(hid, winIndex++));
+      const postZ = g.south ? porch.minZ + 0.1 : porch.maxZ - 0.1;
+      for (const x of [porch.minX + 0.1, porch.maxX - 0.1]) scene.add(box(0.16, 2.55, 0.16, 0xe8e0d0, x, 1.3, postZ));
     }
   }
 
-  // Closets: tall wooden wardrobes, hollow inside, with louvered doors left ajar
-  // so you can peek in (and see a key hidden on the closet floor).
   for (const c of house.closets) addCloset(scene, c);
-
   for (const f of house.furniture) addFurniture(scene, f);
 
-  // Doors
   const views: DoorView[] = doors.map((state) => {
     const pivot = doorPivot(state.door);
     scene.add(pivot);
@@ -693,24 +1019,9 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
 
   if (house.street) addStreet(scene, house);
 
-  // Neighboring houses in the distance (future houses will go here)
-  for (const [x, z] of house.lots ? [] : [[-22, 4], [22, 2], [-20, 24], [20, 26]] as const) {
-    scene.add(box(9, 5, 8, 0x23263a, x, 2.5, z));
-    const r = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 9.4, 3), new THREE.MeshStandardMaterial({ color: 0x1a1a26, flatShading: true }));
-    r.rotation.z = Math.PI / 2;
-    r.rotation.y = Math.PI / 2; // point up
-    r.scale.set(1, 1, 0.6);
-    r.position.set(x, 6.2, z);
-    scene.add(r);
-    scene.add(box(1.2, 1.0, 0.1, 0xffc878, x + 1.5, 2.2, z + (z > 17 ? -4.05 : 4.05), { emissive: 0xcc7a2a }));
-  }
-
-  // Framed pictures on the walls
   for (const f of house.wallFrames ?? []) scene.add(wallFrame(f));
-
   const cabinetViews = cabinets.map((c) => addCabinet(scene, c));
 
-  // Keys and Easter eggs: small glowing props that bob gently.
   const props: Prop[] = [];
   let runKeyProp: Prop | null = null;
   if (house.lots && (house.hideSpots ?? []).length) {
@@ -722,14 +1033,14 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
   }
   for (const item of house.items ?? []) {
     const group = keyProp();
-    const baseY = (item.y ?? 0.8) + 0.22;
+    const baseY = (item.level ?? 0) * FLOOR_HEIGHT + (item.y ?? 0.8) + 0.22;
     group.position.set(item.x, baseY, item.z);
     scene.add(group);
     props.push({ id: item.id, group, baseY, spin: true });
   }
   for (const egg of house.easterEggs ?? []) {
     const group = eggProp(egg.kind);
-    const baseY = (egg.y ?? 0.8) + (egg.kind === "photo" ? 0 : 0.14);
+    const baseY = (egg.level ?? 0) * FLOOR_HEIGHT + (egg.y ?? 0.8) + (egg.kind === "photo" ? 0 : 0.14);
     group.position.set(egg.x, baseY, egg.z);
     scene.add(group);
     props.push({ id: egg.id, group, baseY, spin: egg.kind !== "photo" });
@@ -746,7 +1057,7 @@ export function buildWorld(house: HouseConfig, doors: DoorState[], cabinets: Cab
         return;
       }
       runKeyProp.id = item.id;
-      runKeyProp.baseY = (item.y ?? 0.1) + 0.07;
+      runKeyProp.baseY = (item.level ?? 0) * FLOOR_HEIGHT + (item.y ?? 0.1) + 0.07;
       runKeyProp.group.position.set(item.x, runKeyProp.baseY, item.z);
     },
     update(states, time = 0, hiddenIds, cabinetStates) {
@@ -778,17 +1089,15 @@ function addStreet(scene: THREE.Scene, house: HouseConfig): void {
     m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
     scene.add(m);
   };
-  // Grass strips between lots and behind the far sidewalk
-  plane(st.frontZ, st.sidewalkEndZ, 0x9a978e, 0.02); // near sidewalk
-  plane(st.roadEndZ + 0.25, st.farSidewalkEndZ, 0x9a978e, 0.02); // far sidewalk
-  scene.add(box(w, 0.14, 0.25, 0xb5b1a6, cx, 0.07, st.sidewalkEndZ + 0.125)); // near curb
-  scene.add(box(w, 0.14, 0.25, 0xb5b1a6, cx, 0.07, st.roadEndZ + 0.125)); // far curb
+  plane(st.frontZ, st.sidewalkEndZ, 0x9a978e, 0.02);
+  plane(st.roadEndZ + 0.25, st.farSidewalkEndZ, 0x9a978e, 0.02);
+  scene.add(box(w, 0.14, 0.25, 0xb5b1a6, cx, 0.07, st.sidewalkEndZ + 0.125));
+  scene.add(box(w, 0.14, 0.25, 0xb5b1a6, cx, 0.07, st.roadEndZ + 0.125));
   plane(st.roadStartZ, st.roadEndZ, 0x2b2c31, 0.005);
   const mid = (st.roadStartZ + st.roadEndZ) / 2;
   for (let x = st.minX + 2; x < st.maxX - 2; x += 6) scene.add(box(3, 0.02, 0.18, 0xd8c36a, x + 1.5, 0.012, mid));
   if (!(house.lots ?? []).some((l) => l.side === "south")) plane(st.farSidewalkEndZ, st.farSidewalkEndZ + 3.2, 0x24361f, 0.0);
 
-  // Streetlamps: emissive globes, plus just two real lights for the whole street.
   const lampZ = st.sidewalkEndZ - 0.35;
   const xs: number[] = [];
   for (let x = st.minX + 5; x < st.maxX - 3; x += 16) xs.push(x);
@@ -809,14 +1118,12 @@ function addStreet(scene: THREE.Scene, house: HouseConfig): void {
     }
   }
 
-  // Yard signposts with the address, beside each front walkway.
   for (const lot of house.lots ?? []) {
     const fd = house.doors.find((d) => d.id === lot.houseId + ":front");
     const px = fd ? fd.hinge.x + fd.width / 2 : lot.frontDoor.x;
     const sx = px + 4.2;
     const south = lot.side === "south";
     const sz = south ? lot.lot.minZ + 0.6 : lot.lot.maxZ - 0.6;
-    // Pole sits just behind the board (away from the street) so it never covers the address.
     scene.add(box(0.1, 1.5, 0.1, 0x4a3424, sx, 0.75, south ? sz + 0.09 : sz - 0.09));
     const canvas = document.createElement("canvas");
     canvas.width = 256;
